@@ -56,8 +56,12 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
   desktop:
-    name: Electron desktop
-    runs-on: ubuntu-latest
+    name: Electron desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Check out source
