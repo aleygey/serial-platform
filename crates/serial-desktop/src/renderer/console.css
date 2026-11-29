@@ -40,13 +40,13 @@
 
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:disabled { cursor: default; }
-button, input, textarea { -webkit-app-region: no-drag; }
 ::selection { background: #40859a66; }
 .window-bar {
   height: 58px; flex-basis: 58px; display: flex; gap: 0;
   padding: 0 0 0 18px; background: var(--surface); app-region: drag; user-select: none;
 }
 .window-bar > nav { flex: 0 0 auto; }
+.window-bar :is(button, a, input, textarea, select, [role='button']), .picker-anchor, [role='dialog'] { app-region: no-drag; }
 .window-drag-region { flex: 1 1 auto; align-self: stretch; min-width: 12px; app-region: drag; }
 .window-update { flex: none; align-self: center; display: inline-flex; align-items: center; gap: .4rem; padding: .4rem .65rem; margin-inline-end: .5rem; color: var(--accent); border-radius: 5px; font-size: .75rem; text-decoration: none; app-region: no-drag; }
 .window-update:hover { background: var(--accent-soft); }
@@ -58,7 +58,6 @@ button, input, textarea { -webkit-app-region: no-drag; }
 .window-controls button:focus-visible { outline-offset: -4px; }
 .app-frame > .startup-screen { min-height: 0; flex: 1; }
 .nav-item-content { position: relative; display: inline-flex; align-items: center; gap: 7px; }
-[data-slot='gooey-nav'] { -webkit-app-region: no-drag; }
 [data-slot='gooey-nav'] ul { display: flex; margin: 0; padding: 0; list-style: none; }
 [data-slot='gooey-nav-segment'] { background: var(--surface-3); }
 [data-slot='gooey-nav-segment'] > svg { color: var(--surface-3); }

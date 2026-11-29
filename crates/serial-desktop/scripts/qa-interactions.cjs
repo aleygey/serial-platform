@@ -25,12 +25,12 @@ async function key(keyCode, modifiers = []) {
   await pause(35)
 }
 
-async function clickAt(selector) {
-  const point = await js(`(() => {const el=document.querySelector(${JSON.stringify(selector)}); const r=el.getBoundingClientRect();
+async function clickAt(selector, target = window) {
+  const point = await target.webContents.executeJavaScript(`(() => {const el=document.querySelector(${JSON.stringify(selector)}); const r=el.getBoundingClientRect();
     const x=Math.round(r.left+r.width/2), y=Math.round(r.top+r.height/2);
     if (!el.contains(document.elementFromPoint(x,y))) throw Error('Pointer cannot reach '+el.outerHTML);
     return {x,y}})()`)
-  const input = window.webContents.debugger
+  const input = target.webContents.debugger
   if (!input.isAttached()) input.attach()
   await input.sendCommand('Input.dispatchMouseEvent', {type:'mouseMoved', ...point})
   await input.sendCommand('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', clickCount:1, ...point})
@@ -177,6 +177,26 @@ async function checkNativeTitleBar() {
         getComputedStyle(document.querySelector('.window-bar nav button')).getPropertyValue('app-region'),
         getComputedStyle(document.querySelector('.window-close')).getPropertyValue('app-region')]
     })()`), ['window-drag-region', 'drag', 'no-drag', 'no-drag'])
+    if (process.platform === 'win32') {
+      const run = require('node:util').promisify(require('node:child_process').execFile)
+      const hwnd = probe.getNativeWindowHandle().readBigUInt64LE().toString()
+      const args = ['-NoProfile', '-File', join(__dirname, '../../../ci/test-windows-titlebar.ps1'), '-WindowHandle', hwnd, '-RequireMouse']
+      const currentPage = () => inspect("document.querySelector('.window-bar nav [aria-current=page]').textContent")
+      const original = await currentPage()
+      probe.setAlwaysOnTop(true)
+      try {
+        process.stdout.write((await run('powershell.exe', args, { windowsHide: true })).stdout)
+        assert.equal(await currentPage(), original)
+        // Also exercise the path used when Windows delivers the blank strip as client input.
+        const style = await probe.webContents.insertCSS('.window-bar, .window-bar * { app-region: no-drag !important }')
+        try {
+          process.stdout.write((await run('powershell.exe', [...args, '-ClientArea'], { windowsHide: true })).stdout)
+          assert.equal(await currentPage(), original)
+        } finally { await probe.webContents.removeInsertedCSS(style) }
+        await clickAt('.window-bar nav li:last-child button', probe)
+        await waitFor('switch pages on an ordinary click', async () => await currentPage() === '配置')
+      } finally { probe.setAlwaysOnTop(false) }
+    }
     await click('进入全屏')
     await waitFor('enter full screen', async () => fullScreen() && await inspect(`!!document.querySelector('[aria-label="退出全屏"]')`))
     await click('退出全屏')

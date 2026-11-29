@@ -356,7 +356,10 @@ export interface DesktopUpdates {
   install(version: string): Promise<void>
 }
 
+export type WindowDragPhase = 'begin' | 'move' | 'end'
+
 export interface DesktopWindowBridge {
+  drag?(phase: WindowDragPhase): void
   act(action: WindowAction): void
   isFullScreen(): Promise<boolean>
   onFullScreenChange(listener: (fullScreen: boolean) => void): () => void
