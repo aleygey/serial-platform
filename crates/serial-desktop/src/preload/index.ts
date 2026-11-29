@@ -59,6 +59,7 @@ const bridge: DesktopBridge = {
 contextBridge.exposeInMainWorld('serial', bridge)
 
 const desktopWindow: DesktopWindowBridge = {
+  drag: process.platform === 'win32' ? phase => ipcRenderer.send('window:drag', phase) : undefined,
   act: action => ipcRenderer.send('window:action', action),
   isFullScreen: () => ipcRenderer.invoke('window:is-fullscreen'),
   onFullScreenChange(listener) {

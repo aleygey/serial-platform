@@ -1,5 +1,5 @@
-import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron'
-import type { WindowAction } from '../shared/contracts'
+import { screen, type BrowserWindow, type BrowserWindowConstructorOptions, type Point } from 'electron'
+import type { WindowAction, WindowDragPhase } from '../shared/contracts'
 
 export const titleBarOptions: BrowserWindowConstructorOptions = process.platform === 'darwin'
   ? { titleBarStyle: 'hidden' }
@@ -14,6 +14,28 @@ export function installWindowControls(target: BrowserWindow): void {
     const state = inFullScreen()
     if (state !== lastState) contents.send('window:fullscreen', state)
     lastState = state
+  }
+  if (process.platform === 'win32') {
+    // Native caption drags are handled by Windows. Client-area drags reach us from the title bar.
+    let offset: Point | undefined
+    target.on('blur', () => { offset = undefined })
+    contents.ipc.on('window:drag', (event, phase: WindowDragPhase) => {
+      if (event.senderFrame !== contents.mainFrame) return
+      if (phase === 'end' || target.isMaximized() || inFullScreen() || !target.isFocused() || !target.isMovable()) {
+        offset = undefined
+        return
+      }
+      const cursor = screen.getCursorScreenPoint()
+      if (phase === 'begin') {
+        const [left, top] = target.getPosition()
+        offset = { x: cursor.x - left, y: cursor.y - top }
+      } else if (phase === 'move' && offset) {
+        const x = cursor.x - offset.x
+        const y = cursor.y - offset.y
+        const [left, top] = target.getPosition()
+        if (x !== left || y !== top) target.setPosition(x, y)
+      }
+    })
   }
   contents.ipc.handle('window:is-fullscreen', inFullScreen)
   contents.ipc.on('window:action', (event, action: WindowAction) => {

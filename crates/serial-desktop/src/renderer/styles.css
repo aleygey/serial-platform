@@ -51,7 +51,6 @@ html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--bg); color: var(--text); }
 button, input, select { font: inherit; }
 button { color: inherit; }
-button, [role='button'] { -webkit-app-region: no-drag; }
 ::selection { background: rgba(98, 231, 210, 0.42); color: #fff; }
 :root[data-theme='light'] ::selection { background: rgba(8, 127, 117, 0.28); color: #101820; }
 
