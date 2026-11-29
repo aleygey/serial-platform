@@ -17,7 +17,7 @@ beforeEach(async () => {
   target = join(dir, 'Serial Platform.exe')
   await writeFile(target, 'old')
 })
-afterEach(async () => { vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true, maxRetries: 5 }) })
+afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 5 }) })
 
 describe('desktop update installation', () => {
   it('stages a verified EXE beside the installed portable launcher before handoff', async () => {
@@ -50,15 +50,26 @@ describe('desktop update installation', () => {
     await vi.waitFor(async () => expect(await readFile(join(dir, 'started'), 'utf8')).toBe('started'))
   })
 
-  it.runIf(process.platform === 'win32')('replaces the launcher and starts the new executable from its original path', async () => {
+  it.runIf(process.platform === 'win32')('keeps the old portable when the worker cannot open the owner process', async () => {
+    await expect(installRelease(asset, target, async () => new Response(bytes),
+      (stage, entry, pkg) => handoffUpdate(stage, entry, pkg, 2147483647))).rejects.toThrow('无法启动 Windows 更新进程')
+    expect(await readFile(target, 'utf8')).toBe('old')
+    expect(await readdir(dir)).toEqual(['Serial Platform.exe'])
+  }, 25000)
+
+  it.runIf(process.platform === 'win32')('survives the old app exiting, replaces the portable and starts it from its original path', async () => {
     const marker = join(dir, 'started.json')
     const preload = join(dir, 'mark.cjs')
     await writeFile(preload, "require('fs').writeFileSync(" + JSON.stringify(marker) + ", JSON.stringify(process.execPath)); process.exit(0)")
-    vi.stubEnv('NODE_OPTIONS', '--require "' + preload.replaceAll('\\', '/') + '"')
     const stage = await mkdtemp(join(dir, '.serial-update-'))
     await copyFile(process.execPath, join(stage, 'next'))
-    // Use a PID that has already exited so the test process can observe the handoff.
-    await handoffUpdate(stage, target, asset, 2147483647)
+    const handoffModule = new URL('./release-install.ts', import.meta.url).href
+    const owner = `
+      import { handoffUpdate } from ${JSON.stringify(handoffModule)}
+      process.env.NODE_OPTIONS = ${JSON.stringify('--require "' + preload.replaceAll('\\', '/') + '"')}
+      await handoffUpdate(${JSON.stringify(stage)}, ${JSON.stringify(target)}, { kind: 'windows' })
+    `
+    execFileSync(process.execPath, ['--input-type=module', '-e', owner], { windowsHide: true, timeout: 25_000 })
     await vi.waitFor(async () => expect(JSON.parse(await readFile(marker, 'utf8'))).toBe(target), { timeout: 15000 })
-  }, 20000)
+  }, 45000)
 })

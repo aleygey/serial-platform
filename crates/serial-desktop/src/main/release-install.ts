@@ -41,6 +41,20 @@ export async function downloadAsset(asset: ReleaseAsset, path: string, request: 
   }
 }
 
+// Start-Process creates the worker outside the Node process job that closes when Electron quits.
+// Acknowledge a live worker holding the owner handle before permitting the app to quit.
+const windowsBootstrap = `
+$ErrorActionPreference = 'Stop'
+$ready = [IO.Path]::Combine($env:SERIAL_UPDATE_STAGE, 'ready')
+$worker = Start-Process -FilePath ([IO.Path]::Combine($PSHOME, 'powershell.exe')) -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', $env:SERIAL_UPDATE_WORKER)
+$timeout = [Diagnostics.Stopwatch]::StartNew()
+while (![IO.File]::Exists($ready)) {
+  if ($worker.HasExited) { throw 'Update worker exited before it was ready.' }
+  if ($timeout.Elapsed.TotalSeconds -ge 12) { $worker.Kill(); throw 'Update worker startup timed out.' }
+  Start-Sleep -Milliseconds 50
+}
+`
+
 // The portable launcher holds its EXE until Electron and its managed service have exited.
 // File.Replace swaps on the same volume and retains a backup until the new launcher starts.
 const windowsHandoff = `
@@ -50,14 +64,17 @@ $target = $env:SERIAL_UPDATE_TARGET
 $next = [IO.Path]::Combine($stage, 'next')
 $backup = [IO.Path]::Combine($stage, 'previous')
 $failed = [IO.Path]::Combine($stage, 'failed')
-$owner = Get-Process -Id ([int]$env:SERIAL_UPDATE_PID) -ErrorAction SilentlyContinue
-if ($owner -and !$owner.WaitForExit(90000)) { exit 1 }
+$ready = [IO.Path]::Combine($stage, 'ready')
+$owner = [Diagnostics.Process]::GetProcessById([int]$env:SERIAL_UPDATE_PID)
+$null = $owner.Handle
+[IO.File]::WriteAllText($ready, '')
+if (!$owner.WaitForExit(90000)) { exit 1 }
 $replaced = $false
 try {
   $timeout = [Diagnostics.Stopwatch]::StartNew()
   while (!$replaced) {
     try { [IO.File]::Replace($next, $target, $backup); $replaced = $true }
-    catch [IO.IOException] {
+    catch [IO.IOException], [UnauthorizedAccessException] {
       if ($timeout.Elapsed.TotalSeconds -ge 30) { throw }
       Start-Sleep -Milliseconds 150
     }
@@ -69,7 +86,7 @@ try {
   if ($replaced) { [IO.File]::Replace($backup, $target, $failed) }
   Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
 }
-foreach ($path in @($next, $backup, $failed)) { [IO.File]::Delete($path) }
+foreach ($path in @($next, $backup, $failed, $ready)) { [IO.File]::Delete($path) }
 [IO.Directory]::Delete($stage)
 `
 
@@ -105,15 +122,21 @@ launch && rm -rf "$stage"
 `
 
 export async function handoffUpdate(stage: string, target: string, asset: ReleaseAsset, pid = process.pid) {
-  const windows = asset.kind === 'windows'
-  const command = windows ? join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : '/bin/sh'
-  const args = windows ? ['-NoProfile', '-NonInteractive', '-Command', windowsHandoff] : ['-c', unixHandoff]
-  const child = spawn(command, args, {
-    // On Windows, DETACHED_PROCESS can make console PowerShell exit before running its command. A child
-    // outlives its parent without DETACHED_PROCESS. On Unix give the helper its own session.
-    cwd: dirname(target), detached: !windows, windowsHide: true, stdio: 'ignore',
-    env: { ...process.env, SERIAL_UPDATE_STAGE: stage, SERIAL_UPDATE_TARGET: target, SERIAL_UPDATE_KIND: asset.kind, SERIAL_UPDATE_PID: String(pid) }
-  })
+  const env = { ...process.env, SERIAL_UPDATE_STAGE: stage, SERIAL_UPDATE_TARGET: target, SERIAL_UPDATE_KIND: asset.kind, SERIAL_UPDATE_PID: String(pid) }
+  const cwd = dirname(target)
+  if (asset.kind === 'windows') {
+    const shell = join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    try {
+      await run(shell, ['-NoProfile', '-NonInteractive', '-Command', windowsBootstrap], {
+        cwd, windowsHide: true, timeout: 20_000,
+        env: { ...env, SERIAL_UPDATE_WORKER: Buffer.from(windowsHandoff, 'utf16le').toString('base64') }
+      })
+    } catch (error) {
+      throw new Error('无法启动 Windows 更新进程，请重试。', { cause: error })
+    }
+    return
+  }
+  const child = spawn('/bin/sh', ['-c', unixHandoff], { cwd, env, detached: true, stdio: 'ignore' })
   await new Promise<void>((resolve, reject) => { child.once('error', reject); child.once('spawn', resolve) })
   child.unref()
 }
