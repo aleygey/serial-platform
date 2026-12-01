@@ -14,10 +14,10 @@ use serial_protocol::{
     MAX_TRIGGER_INITIAL_WRITE_BYTES, MAX_TRIGGER_INTERVAL_MS, MAX_TRIGGER_PATTERN_BYTES,
     MAX_TRIGGER_PATTERNS, MAX_TRIGGER_TIMEOUT_MS, MAX_TRIGGER_TOTAL_BYTES, MIN_BREAK_DURATION_MS,
     MIN_TRIGGER_INTERVAL_MS, MIN_TRIGGER_TIMEOUT_MS, ModelProfile, Parity, PendingRunStartApproval,
-    RunContextState, RunInfo, RunStartDecision, RunStatus, SequenceWritePrecondition,
-    SerialSettings, SessionState, SlotConfig, SlotSnapshot, StopBits, TargetActivity,
-    TimelineEvent, TransportProfile, TriggerInfo, TriggerSpec, TriggerStatus, WritePacing,
-    apply_transport_profile, resolve_model_settings, resolve_transport_settings,
+    RunContextState, RunInfo, RunStartDecision, RunStatus, RunTakeoverTarget,
+    SequenceWritePrecondition, SerialSettings, SessionState, SlotConfig, SlotSnapshot, StopBits,
+    TargetActivity, TimelineEvent, TransportProfile, TriggerInfo, TriggerSpec, TriggerStatus,
+    WritePacing, apply_transport_profile, resolve_model_settings, resolve_transport_settings,
 };
 #[cfg(windows)]
 use serialport::COMPort;
@@ -477,8 +477,10 @@ impl SlotHandle {
         actor: Actor,
         mode: ControlMode,
         ttl_ms: u64,
+        expected: Option<RunTakeoverTarget>,
     ) -> Result<CommandResult, SlotError> {
         self.request(|reply| SlotCommand::Acquire {
+            expected,
             request_id,
             actor,
             mode,
@@ -1014,6 +1016,7 @@ fn map_physical_request_error(
 enum SlotCommand {
     Macro(Box<MacroCommand>),
     Acquire {
+        expected: Option<RunTakeoverTarget>,
         request_id: Uuid,
         actor: Actor,
         mode: ControlMode,
@@ -2099,7 +2102,7 @@ impl SlotActor {
                 actor,
                 mode,
                 ttl_ms,
-                ..
+                expected,
             } => {
                 if self.port.is_none() {
                     return Err(SlotError::PortOffline);
@@ -2109,6 +2112,13 @@ impl SlotActor {
                 }
                 if mode == ControlMode::Takeover && actor.kind != ActorKind::Human {
                     return Err(ControlError::NotOwner.into());
+                }
+                if let Some(expected) = expected {
+                    validate_takeover_target(
+                        &expected,
+                        self.active_run.as_ref(),
+                        self.control.current(),
+                    )?;
                 }
                 match self.control.acquire(
                     actor.clone(),
@@ -4988,6 +4998,7 @@ fn drained_port_event_parts(event: PortEvent) -> (Option<Vec<u8>>, u64) {
 
 enum SlotRequest {
     Acquire {
+        expected: Option<RunTakeoverTarget>,
         actor: Actor,
         mode: ControlMode,
         ttl_ms: u64,
@@ -5374,7 +5385,8 @@ impl SlotRequest {
                 actor,
                 mode,
                 ttl_ms,
-            } => serde_json::to_vec(&("acquire", &actor.id, mode, ttl_ms)),
+                expected,
+            } => serde_json::to_vec(&("acquire", &actor.id, mode, ttl_ms, expected)),
             Self::RequestRunStart {
                 actor,
                 label,
@@ -5553,6 +5565,25 @@ impl SlotRequest {
         }
         .expect("port request fields are serializable")
     }
+}
+
+fn validate_takeover_target(
+    expected: &RunTakeoverTarget,
+    run: Option<&RunInfo>,
+    lease: Option<&serial_protocol::ControlLease>,
+) -> Result<(), SlotError> {
+    let run = run.ok_or(SlotError::NoActiveRun)?;
+    let lease = lease.ok_or(ControlError::NotOwner)?;
+    if run.id != expected.run_id
+        || run.owner.kind != ActorKind::Agent
+        || run.owner.id != lease.owner.id
+    {
+        return Err(SlotError::RunMismatch);
+    }
+    if lease.id != expected.control_id || lease.fence != expected.fence {
+        return Err(ControlError::StaleFence.into());
+    }
+    Ok(())
 }
 
 fn validate_expected_write_run(
@@ -5990,6 +6021,7 @@ impl SlotCommand {
         match self {
             SlotCommand::Macro(_) => unreachable!("macro commands are handled before conversion"),
             SlotCommand::Acquire {
+                expected,
                 request_id,
                 actor,
                 reply,
@@ -5998,6 +6030,7 @@ impl SlotCommand {
             } => CommandDisposition::Request {
                 key: (actor.id.clone(), request_id),
                 request: SlotRequest::Acquire {
+                    expected,
                     actor,
                     mode,
                     ttl_ms,
@@ -8832,6 +8865,55 @@ mod tests {
                 expected_run_id
             }) if expected_run_id == run_id
         ));
+    }
+
+    #[test]
+    fn guarded_takeover_only_accepts_the_confirmed_run_and_lease() {
+        let agent = Actor {
+            id: "agent:qa".into(),
+            label: "Agent".into(),
+            kind: ActorKind::Agent,
+        };
+        let mut control = ControlState::new(Uuid::new_v4(), 1, ControlLimits::default());
+        let AcquireOutcome::Granted(lease) =
+            control.acquire(agent.clone(), ControlMode::Queue, 30_000, 1, Instant::now())
+        else {
+            panic!("expected a lease")
+        };
+        let mut run = RunInfo {
+            id: Uuid::new_v4(),
+            owner: agent,
+            label: "inspect".into(),
+            status: RunStatus::Active,
+            start_seq: 1,
+            end_seq: None,
+            metadata: BTreeMap::new(),
+        };
+        let expected = RunTakeoverTarget {
+            run_id: run.id,
+            control_id: lease.id,
+            fence: lease.fence,
+        };
+        assert!(validate_takeover_target(&expected, Some(&run), Some(&lease)).is_ok());
+        assert!(validate_takeover_target(&expected, None, Some(&lease)).is_err());
+        for target in [
+            RunTakeoverTarget {
+                run_id: Uuid::new_v4(),
+                ..expected
+            },
+            RunTakeoverTarget {
+                control_id: Uuid::new_v4(),
+                ..expected
+            },
+            RunTakeoverTarget {
+                fence: expected.fence + 1,
+                ..expected
+            },
+        ] {
+            assert!(validate_takeover_target(&target, Some(&run), Some(&lease)).is_err());
+        }
+        run.owner.kind = ActorKind::Human;
+        assert!(validate_takeover_target(&expected, Some(&run), Some(&lease)).is_err());
     }
 
     #[test]

@@ -129,6 +129,48 @@ pub fn resolve(
     })
 }
 
+pub fn save_orphan_timeout(config: &ResolvedConfig, seconds: u64) -> Result<()> {
+    use std::io::Write;
+    checked_orphan_run_timeout(seconds)?;
+    anyhow::ensure!(
+        !config.orphan_run_timeout_overridden,
+        "idle timeout is overridden by the MCP launch configuration"
+    );
+    let mut contents = String::from_utf8(config.config_snapshot.clone().unwrap_or_default())?;
+    #[derive(Deserialize)]
+    struct TimeoutField {
+        orphan_run_timeout_seconds: Option<toml::Spanned<u64>>,
+    }
+    let field: TimeoutField = toml::from_str(&contents)?;
+    match field.orphan_run_timeout_seconds {
+        Some(value) => contents.replace_range(value.span(), &seconds.to_string()),
+        None => contents.insert_str(0, &format!("orphan_run_timeout_seconds = {seconds}\n")),
+    }
+    let parent = config
+        .config_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    if let Ok(metadata) = fs::metadata(&config.config_path) {
+        temp.as_file().set_permissions(metadata.permissions())?;
+    }
+    temp.write_all(contents.as_bytes())?;
+    temp.as_file().sync_all()?;
+    let current = match fs::read(&config.config_path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    anyhow::ensure!(
+        config.config_snapshot == current,
+        "serialctl configuration changed while saving; reload and retry"
+    );
+    temp.persist(&config.config_path)?;
+    Ok(())
+}
+
 fn parse_orphan_run_timeout(contents: &str) -> Result<Option<Duration>> {
     let config = toml::from_str::<ClientConfig>(contents).context("invalid serialctl config")?;
     checked_orphan_run_timeout(
@@ -279,6 +321,26 @@ orphan_run_timeout_seconds = 1800
         assert_eq!(config.mouse_capture, Some(false));
         assert_eq!(config.agent_history_rows, Some(12));
         assert_eq!(config.orphan_run_timeout_seconds, Some(1800));
+    }
+
+    #[test]
+    fn setting_idle_timeout_preserves_other_settings_and_detects_external_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("serialctl.toml");
+        let load = || resolve(Some(path.clone()), None, None).unwrap();
+        save_orphan_timeout(&load(), 1800).unwrap();
+        let original =
+            "# controls\norphan_run_timeout_seconds = 1800 # idle\n[custom]\nname = 'bench'\n";
+        fs::write(&path, original).unwrap();
+        let previous = load();
+        save_orphan_timeout(&previous, 301).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("1800", "301")
+        );
+        assert!(save_orphan_timeout(&previous, 600).is_err());
+        assert!(save_orphan_timeout(&load(), 1).is_err());
+        assert_eq!(load().orphan_run_timeout, Some(Duration::from_secs(301)));
     }
 
     #[test]

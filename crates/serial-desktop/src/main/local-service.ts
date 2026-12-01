@@ -1,9 +1,10 @@
 import { access } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { app } from 'electron'
-import type { ServiceState } from '../shared/contracts'
+import type { RunIdlePolicy, ServiceState } from '../shared/contracts'
 import { SERIAL_PROTOCOL_VERSION } from './protocol'
 import {
   buildDiscoverArgs,
@@ -154,25 +155,34 @@ export class LocalService {
   }
 
   private async resolveProgram(): Promise<Program> {
-    const executable = process.platform === 'win32' ? '.exe' : ''
-    const candidates: Program[] = [
-      { path: join(process.resourcesPath, 'bin', `seriald${executable}`), args: ['serve', '--managed'] },
-      { path: join(process.resourcesPath, 'bin', `serial${executable}`), args: ['serve', '--managed'] },
-      { path: join(dirname(app.getPath('exe')), `seriald${executable}`), args: ['serve', '--managed'] },
-      { path: join(dirname(app.getPath('exe')), `serial${executable}`), args: ['serve', '--managed'] },
-      { path: join(process.cwd(), 'target', 'debug', `seriald${executable}`), args: ['serve', '--managed'] },
-      { path: join(process.cwd(), 'target', 'debug', `serial${executable}`), args: ['serve', '--managed'] }
-    ]
-    for (const candidate of candidates) {
-      try {
-        await access(candidate.path, constants.X_OK)
-        return candidate
-      } catch {
-        // Try the next packaged or development location.
-      }
-    }
-    throw new Error('未找到本地 seriald；请先构建 serial 或 seriald')
+    return { path: await findProgram(['seriald', 'serial']), args: ['serve', '--managed'] }
   }
+}
+
+async function findProgram(names: string[]): Promise<string> {
+  const extension = process.platform === 'win32' ? '.exe' : ''
+  const directories = [join(process.resourcesPath, 'bin'), dirname(app.getPath('exe'))]
+  if (!app.isPackaged) directories.push(join(process.cwd(), 'target', 'debug'), join(app.getAppPath(), '..', '..', 'target', 'debug'))
+  for (const dir of directories) {
+    for (const name of names) {
+      const candidate = join(dir, name + extension)
+      try { await access(candidate, constants.X_OK); return candidate }
+      catch { /* Check the next bundled or development binary. */ }
+    }
+  }
+  throw new Error('未找到本地程序 ' + names.join(' / '))
+}
+
+export async function runIdlePolicy(seconds?: number): Promise<RunIdlePolicy> {
+  if (seconds !== undefined && (!Number.isSafeInteger(seconds) || (seconds !== 0 && seconds < 300))) {
+    throw new Error('空闲期限须为至少 300 的整数秒，0 表示不限时')
+  }
+  const path = await findProgram(['serial-mcp'])
+  const args = seconds === undefined ? ['--print-idle-timeout'] : ['--set-idle-timeout', String(seconds)]
+  const { stdout } = await promisify(execFile)(path, args, { windowsHide: true, timeout: 5000, maxBuffer: 16_384 })
+  const result = JSON.parse(stdout)
+  if (!Number.isSafeInteger(result.seconds) || typeof result.overridden !== 'boolean') throw new Error('无法读取本机 MCP 空闲期限')
+  return result
 }
 
 export function parseDiscoveredEndpoint(output: string): DiscoveredSeriald | undefined {

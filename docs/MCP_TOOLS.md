@@ -1,6 +1,6 @@
 # Serial MCP Tools
 
-`serial-mcp` 把 Serial Platform 收敛为 19 个 MCP 工具。完整机器可读 schema 由可执行文件直接生成：
+`serial-mcp` 把 Serial Platform 收敛为 18 个 MCP 工具。完整机器可读 schema 由可执行文件直接生成：
 
 ```sh
 serial mcp --dump-tools
@@ -50,7 +50,7 @@ stdio 每行一个 JSON-RPC frame；stdout 只包含 MCP，运行信息输出到
 
 支持 MCP protocol：`2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`。
 
-## 19 个工具
+## 18 个工具
 
 | Tool | Required | Optional | 作用 |
 |---|---|---|---|
@@ -58,8 +58,7 @@ stdio 每行一个 JSON-RPC frame；stdout 只包含 MCP，运行信息输出到
 | `devices` | — | `port` | 唯一设备发现入口；读取串口、两级机型身份、Agent 状态和有效 Shell/U-Boot 提示符 |
 | `model_identity_set` | `port`, `model_family`, `model_name` | — | 成对绑定已有系列/具体机型，或以两个 null 清空身份 |
 | `read` | `port` | `scope`, `epoch`, `after_seq`, `through_seq`, `exclude_patterns` | 读取有界文本；按区分大小写的字面子串隐藏完整噪音行，只影响显示，人工 read-gate 确认时强制关闭 |
-| `command` | `run_handle`, `command`, `description` | `expect`, `regex`, `timeout_seconds` | 追加有效 EOL、写入、捕获 RX 并保留任务说明 |
-| `command_sequence` | `run_handle`, `description`, `steps` | 每步 matcher/timeout | 一次完成 1–8 步已知依赖交互 |
+| `command` | `run_handle`, `description`，以及 `steps` 或 `command` | 每步可指定 `expect`、`regex`、`timeout_seconds` | 顺序写入并捕获 RX，保留任务目的和各步记录 |
 | `signal` | `run_handle`, `signal` | Break 的 `duration_ms` | Ctrl-C/D/Z byte 或 UART Break |
 | `macro_list` | — | `id`, `query`, `include_drafts`, `offset`, `limit` | 查找共享摘要或读取完整脚本 |
 | `macro_save` | `id`, `name`, `description`, `script` | `parameters`, `shared`, `applies_to`, `expected_revision` | 校验并保存宏；新建默认不共享，更新带版本 |
@@ -84,7 +83,7 @@ stdio 每行一个 JSON-RPC frame；stdout 只包含 MCP，运行信息输出到
 
 1. 调用 `devices`，明确选择 `port`，核对一级 `model_family`、二级 `model_name`、有效 Shell/U-Boot 提示符和当前连接/工作流状态。
 2. 调用 `run_start`。端口空闲时会原子获得 Control 并开始 Run；Human 持有时调用会等待其在 TUI/App 批准。成功后在本次 Agent 工作流中保存返回的 `run_handle`；`run_id` 只用于审计和查询。
-3. 普通 Shell/Bootloader 命令使用 `command`；已知的多轮依赖交互使用一次 `command_sequence`。
+3. 查看 `macro_catalog` 是否有适用宏，按 ID 读取源码。后续命令已知时优先一次提交 `command(steps)`，后续未定或需要判断结果时单步调用。
 4. 需要补充观察时使用 `wait`、`read`、`search` 或 Monitor。
 5. 在最终 Agent 回复前调用 `run_end`。正常完成可省略 `outcome`；异常结束传 `outcome="aborted"`。只有明确把活动 Run 交给后续 Agent 工作流时才保持它打开。
 
@@ -98,7 +97,8 @@ Run 只界定证据，不复位设备，也不证明当前状态干净。Agent �
 {
   "run_handle": "22-character-handle",
   "run_id": "uuid",
-  "cursor": {"epoch": "uuid", "after_seq": 120}
+  "cursor": {"epoch": "uuid", "after_seq": 120},
+  "macro_catalog": {"available": true, "total": 0, "truncated": false, "macros": [], "next": "macro_list"}
 }
 ```
 
@@ -111,7 +111,7 @@ Run 只界定证据，不复位设备，也不证明当前状态干净。Agent �
 
 因此不要在 MCP host 超时后自行假设批准成功，也不要盲目重试写操作。HTTP/stdio host 的 tool timeout 建议至少 130 秒，以覆盖最长 120 秒本地等待及响应收敛。审批 ID 仍用于后端授权校验和审计，不返回给 Agent，也不代替 `run_handle`。
 
-`run_handle` 固定 22 个 URL-safe 字符，仅由当前 `serial-mcp` 进程解析。所有 Run-scoped 工具只需要这一个值，因此小模型不必在每次调用中同时复制端口、Run ID 和其他底层状态。成功响应的文本 JSON 和 `structuredContent` 都只含上述三个字段，文本中 `run_handle` 排第一。按本轮起点搜索时，沿用输入的 `port`，并用返回的 `run_id` 和 `cursor` 填入 `search`；翻页用搜索响应的 `continuation`。需要复用已有宏时，可先用 `macro_list(query=...)` 查找、再用 `macro_list(id=...)` 查看源码和准确 revision；不必占用串口就能查询。普通命令不需要查宏。
+`run_handle` 固定 22 个 URL-safe 字符，仅由当前 `serial-mcp` 进程解析。所有 Run-scoped 工具只需要这一个值，因此小模型不必在每次调用中同时复制端口、Run ID 和其他底层状态。文本响应将 `run_handle` 放在首位。共享宏索引最多 5 项，只含 ID、名称和 revision。列表截断时调用 `macro_list`，目录暂时不可用时仍会返回句柄。按本轮起点搜索时，沿用输入的 `port`，并用返回的 `run_id` 和 `cursor` 填入 `search`；翻页用搜索响应的 `continuation`。需要复用已有宏时，可先用 `macro_list(query=...)` 查找、再用 `macro_list(id=...)` 查看源码和准确 revision；不必占用串口就能查询。
 
 默认 `orphan_run_timeout_seconds=1800`。`0` 表示不限时，其他值至少 300 秒。该设置只处理最后一个 Run-scoped 调用后无人继续的情况；正常工作流仍调用 `run_end`。
 
@@ -254,9 +254,9 @@ effective `echo=on` 时，adapter 识别并移除设备自身的 command+EOL ech
 
 捕获结束后，adapter 会把权威 TX event、证据区间、completion 和 confidence 通过 `RecordCommandCapture` 持久化到 `seriald`。成功结果中的 `authoritative_capture` 是后端确认的 `CommandCaptureCompleted`，包含最终 record event 以及 TX/RX stream offset 范围；它是 TUI/App 定位旧命令证据的权威边界，不依赖后来修改的 Profile。
 
-如果串口 TX 已被确认，但 `RecordCommandCapture` 失败，工具会失败并明确说明命令可能已经作用于设备；当 `command_sequence` 已有可返回的逐步结果时，其结构化 `failure.phase` 为 `record_capture`。此时不得重发命令来“补记录”；应检查权威 TX/RX timeline，并只通过运维或后端恢复证据记录。
+如果串口 TX 已被确认，但 `RecordCommandCapture` 失败，工具会失败并明确说明命令可能已经作用于设备；当 `command(steps)` 已有可返回的逐步结果时，其结构化 `failure.phase` 为 `record_capture`。此时不得重发命令来“补记录”；应检查权威 TX/RX timeline，并只通过运维或后端恢复证据记录。
 
-## `command_sequence`
+## 批量 `command(steps)`
 
 用于 Agent 已经知道后续步骤、但每一步必须等待设备提示的交互。例如登录：
 
@@ -285,14 +285,14 @@ effective `echo=on` 时，adapter 识别并移除设备自身的 command+EOL ech
 
 - 1–8 步；
 - 每步必须有 `command` 和 `description`；
-- 每个非最终步骤必须有且仅有 `expect` 或 `regex`；
+- 中间步骤默认采用已配置的设备提示符，也可显式提供 `expect` 或 `regex`。缺少完成边界时整批在首次写入前被拒绝；
 - 最终步骤可以使用显式 matcher，也可以回落到 Profile prompt/quiet；
 - 每步 timeout 1–120 秒，默认 10；有效 timeout 总和最多 300 秒；
 - 每步含 EOL 后最多 4096 bytes；完整计划最多 32768 bytes。
 
 adapter 在写第一步前验证完整计划，并为整个 sequence 持有该端口的 mutation lock。只有当前步骤到达 matcher 才发送下一步；timeout、disconnect、gap、Run/Control 丢失或上下文变化都会停止所有剩余写入。工具不分支、不循环、不重试。
 
-每个已确认步骤保留独立 TX、description 和 matcher，整体由 `sequence_id` 与 sequence description 分组。结果包含 `requested_steps`、`completed_steps`、逐步结果、最终 cursor 和 Run 状态。TUI 先把这次 `command_sequence` 显示为一个 action；展开后可逐步选择、跳转并高亮每一步自己的 RX 捕获范围。
+每个已确认步骤保留独立 TX、description 和 matcher，整体由 `sequence_id` 与 sequence description 分组。结果包含 `requested_steps`、`completed_steps`、逐步结果、最终 cursor 和 Run 状态。TUI 先把这次 `command(steps)` 显示为一个 action；展开后可逐步选择、跳转并高亮每一步自己的 RX 捕获范围。
 
 每个已执行步骤也分别持久化自己的 `authoritative_capture`。如果某一步在 TX 已确认后无法记录 capture，sequence 会在 capture 记录阶段停止，所有后续步骤不再写入；同样不得盲目重发已执行步骤。
 
@@ -313,7 +313,7 @@ Break 默认 250 ms，可用 `duration_ms` 设置 1–5000 ms。其他 signal �
 
 ## Macro Script v1
 
-`macro_list` 查找宏，`macro_save` 保存或编辑宏，`macro_run` 执行保存的宏或一次性脚本。`command_sequence` 适合简单线性步骤，宏适合循环、条件和可重复流程。
+`macro_list` 查找宏，`macro_save` 保存或编辑宏，`macro_run` 执行保存的宏或一次性脚本。`command(steps)` 适合简单线性步骤，宏适合循环、条件和可重复流程。
 
 宏支持 let、if/else、for、while、break/continue，以及 cmd、watch、prompt、wait、expect、delay、str。整数计数器可用语句形式 `i++` / `i--` 或 `+=` / `-=` 更新；动态命令使用 `cmd("status " + str(i))` 显式转成十进制文本，整数溢出时停止。cmd 自动追加 Profile EOL，不开放 input/raw/eol 参数。脚本执行器位于 seriald，不逐步回调 Agent，不运行宿主机 shell。
 
@@ -335,7 +335,7 @@ macro_run 同步返回成功/超时/取消/人工中断/失败、源码行列、
 }
 ```
 
-`expect` 与 `regex` 互斥；均省略时使用 Profile prompt，仍没有 prompt 时使用 quiet boundary。wait 从 `run_start`、`command`、`command_sequence` 或上次 wait 保存的 live cursor 开始，避免两个调用之间的 RX 丢失窗口。`wait` 只等待 RX 边界，不会确认 Human command 或解除物理动作门禁；需要使用真正覆盖 Human TX 的 `read(scope=tail|continue)`。
+`expect` 与 `regex` 互斥；均省略时使用 Profile prompt，仍没有 prompt 时使用 quiet boundary。wait 从 `run_start`、`command`、`command(steps)` 或上次 wait 保存的 live cursor 开始，避免两个调用之间的 RX 丢失窗口。`wait` 只等待 RX 边界，不会确认 Human command 或解除物理动作门禁；需要使用真正覆盖 Human TX 的 `read(scope=tail|continue)`。
 
 ## `search`
 
@@ -454,9 +454,9 @@ adapter 记住每端口上次成功操作的 cursor。两个操作之间出现�
 
 没有第三方变化时省略该字段，减少 Agent context。
 
-在 `command`、`command_sequence`、`signal`、`macro_run` 前，adapter 把已观察 cursor、generation 和 TX offset 作为后端原子 precondition。若 ring 无法证明上下文连续，或有第三方 TX、重开或 gap，工具会在物理动作前拒绝，并返回 `no_bytes_written=true`；Agent 应先实时读取并重新判断设备状态。
+在 `command`、`signal`、`macro_run` 前，adapter 把已观察 cursor、generation 和 TX offset 作为后端原子 precondition。若 ring 无法证明上下文连续，或有第三方 TX、重开或 gap，工具会在物理动作前拒绝，并返回 `no_bytes_written=true`；Agent 应先实时读取并重新判断设备状态。
 
-Human intervention 使用更严格、可证明的 Run context gate。人工在活动 Agent Run 中直接按 Enter 发送命令时，命令立即作为 Human TX 写入和审计，不会借用 Agent fence，也不会转移 Agent Control。Agent 后续的 `command`、`command_sequence`、`signal` 或 `macro_run` 会在发送前收到：
+Human intervention 使用更严格、可证明的 Run context gate。人工在活动 Agent Run 中直接按 Enter 发送命令时，命令立即作为 Human TX 写入和审计，不会借用 Agent fence，也不会转移 Agent Control。Agent 后续的 `command`、`signal` 或 `macro_run` 会在发送前收到：
 
 ```json
 {

@@ -914,7 +914,7 @@ async fn run_setup(
         .ports
         .first()
         .map(|port| port.config.port.clone());
-    loaded.save()?;
+    loaded.save_ui_preferences()?;
 
     if args.json {
         println!(

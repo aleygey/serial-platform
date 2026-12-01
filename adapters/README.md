@@ -110,12 +110,12 @@ capture_max_bytes = 1048576
 
 ## 工具发现
 
-adapter 暴露固定 19 项：
+adapter 暴露固定 18 项：
 
 ```text
 setup_proposal
 devices              model_identity_set   read
-command              command_sequence     signal
+command              signal
 macro_list           macro_save           macro_run
 wait                 search
 monitor_start        monitor_list         monitor_status
@@ -133,7 +133,7 @@ serial mcp --dump-tools
 
 更新 adapter 后，让 MCP host 重新执行 `tools/list`。所有设备参数统一使用 `port`。
 
-OpenCode 会把 server 名作为工具前缀，例如 `serial_devices`、`serial_command_sequence` 和 `serial_model_identity_set`。Serial Platform 本身不提供 MCP 认证；MCP host 自己的工具确认策略不改变协议参数。非 loopback HTTP 部署必须遵守上面的 host-only 和防火墙边界。
+OpenCode 会把 server 名作为工具前缀，例如 `serial_devices`、`serial_command` 和 `serial_model_identity_set`。Serial Platform 本身不提供 MCP 认证；MCP host 自己的工具确认策略不改变协议参数。非 loopback HTTP 部署必须遵守上面的 host-only 和防火墙边界。
 
 ## Agent 指令建议
 
@@ -142,7 +142,7 @@ MCP initialize 已提供服务器指令。若 host 支持附加 prompt，可以�
 ```text
 先调用 devices，明确选择 port，并核对 model_family/model_name、有效 Shell/U-Boot 提示符与实际设备。
 写入前调用 run_start；若 Human 持有端口，等待其在 TUI/App 明确审批。成功后在同一工作流中保存 run_handle。
-普通命令用 command；账号/密码等已知依赖交互用一次 command_sequence。
+先查看 run_start 返回的共享宏索引。已知的一组命令默认一次调用 command 并传 steps，需要判断上一条结果时单步调用。
 每个 command/step 都填写简洁 description。
 收到 user_command_used 时，用 live read(scope=tail/continue) 读到并确认 Human TX；wait/archive 不会解除门禁。
 最终回复前调用 run_end；正常完成省略 outcome 或使用 completed，异常终止使用 aborted。
@@ -160,7 +160,7 @@ MCP initialize 已提供服务器指令。若 host 支持附加 prompt，可以�
 
 ## 多步依赖交互
 
-当下一条命令依赖上一条设备提示时，不需要让 Agent 发起多次 MCP round trip。使用 `command_sequence`：
+当下一条命令依赖上一条设备提示时，不需要让 Agent 发起多次 MCP round trip。使用 `command(steps)`：
 
 ```json
 {
@@ -185,9 +185,9 @@ adapter 在发送下一步之前等待当前 matcher。任一步失败，所有�
 
 ## 权威命令捕获
 
-`command` 和 `command_sequence` 的每个已执行步骤在捕获结束后，都会把权威 TX event、证据区间、completion 与 confidence 记录到 `seriald`。成功结果中的 `authoritative_capture` 是后端确认的 `CommandCaptureCompleted`，包含 record event 以及 TX/RX stream offset 边界；TUI/App 后续定位命令证据以它为准，不依赖后来修改的 Profile。
+`command` 的每个已执行步骤在捕获结束后，都会把权威 TX event、证据区间、completion 与 confidence 记录到 `seriald`。成功结果中的 `authoritative_capture` 是后端确认的 `CommandCaptureCompleted`，包含 record event 以及 TX/RX stream offset 边界；TUI/App 后续定位命令证据以它为准，不依赖后来修改的 Profile。
 
-如果物理 TX 已确认，但持久化 capture 失败，工具会失败并明确警告不得盲目重发；当 `command_sequence` 已有可返回的逐步结果时，其结构化 `failure.phase` 为 `record_capture`。该命令可能已经作用于设备；应先检查权威 TX/RX timeline，再通过运维或后端恢复证据记录。sequence 在这种失败后不会发送剩余步骤。
+如果物理 TX 已确认，但持久化 capture 失败，工具会失败并明确警告不得盲目重发；当 `command(steps)` 已有可返回的逐步结果时，其结构化 `failure.phase` 为 `record_capture`。该命令可能已经作用于设备；应先检查权威 TX/RX timeline，再通过运维或后端恢复证据记录。sequence 在这种失败后不会发送剩余步骤。
 
 ## Monitor
 
@@ -208,7 +208,7 @@ adapter 在发送下一步之前等待当前 matcher。任一步失败，所有�
 
 ## 人工协作后的 Agent 上下文
 
-人工在活动 Agent Run 中直接按 Enter 发送命令时，该命令立即作为 Human TX 写入和审计，但不会借用 Agent fence 或转移 Agent Control。后端同时更新 Run context；Agent 下一次 `command`、`command_sequence`、`signal` 或 `macro_run` 会在发送前收到结构化 `user_command_used` tool error，并返回 `no_bytes_written=true`。
+人工在活动 Agent Run 中直接按 Enter 发送命令时，该命令立即作为 Human TX 写入和审计，但不会借用 Agent fence 或转移 Agent Control。后端同时更新 Run context；Agent 下一次 `command`、`signal` 或 `macro_run` 会在发送前收到结构化 `user_command_used` tool error，并返回 `no_bytes_written=true`。
 
 Agent 必须调用实时 `read(scope=tail)` 或 `read(scope=continue)`，直到返回范围确实包含最新 Human TX，并看到 `user_command_acknowledged=true`。即使 `wait` 已让普通 cursor 越过该 TX，下一次 live read 也会临时从该 TX 前一序号恢复读取。有界 live ring 已淘汰这条证据时会返回 `user_command_acknowledged=false` 和明确 gap/warning，门禁继续保持关闭，不能用 archive 结果冒充确认。`wait`、`search`、Monitor 和 `read(scope=archive)` 都不会确认或清除该门禁。确认只证明 Agent 已看过人工干预；是否重试原操作仍需根据新的串口状态重新判断。
 
@@ -226,7 +226,7 @@ Agent 必须调用实时 `read(scope=tail)` 或 `read(scope=continue)`，直到�
 
 ## 并发与取消
 
-stdio 可以并发处理独立请求，输出 frame 由单一 writer 完整写出。每个端口的物理 mutation 在 adapter 内串行化，`command_sequence` 整体持有该路径，bytes 不会和同一 adapter 的另一个命令交错。
+stdio 可以并发处理独立请求，输出 frame 由单一 writer 完整写出。每个端口的物理 mutation 在 adapter 内串行化，`command(steps)` 整体持有该路径，bytes 不会和同一 adapter 的另一个命令交错。
 
 MCP cancellation 可中断 `devices`、`read`、`wait`、`search`、`monitor_list`、`monitor_status` 和 `monitor_incidents`。其他工具可能已经跨过副作用边界，会继续收敛到权威结果，避免 host 因看不到结果而错误重试。
 

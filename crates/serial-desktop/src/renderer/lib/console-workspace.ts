@@ -81,7 +81,7 @@ export function portActivity(port: PortSnapshot | undefined, connected: boolean,
   const tone: StateTone = agentOwned ? 'working' : phase === 'approval' || phase === 'occupied' ? 'waiting' : 'idle'
   const detail = agentOwned ? [owner.label, waiting ? '等待读取人工输入' : run?.label].filter(Boolean).join(' · ')
     : requested ? pending.requester.label : owner?.label
-  return { phase, label, tone, detail, agentOwned, run, canWrite, cooperative }
+  return { phase, label, tone, detail, agentOwned, local, run, canWrite, cooperative }
 }
 
 export function lastRunOutcome(events: TimelineEvent[], port?: PortSnapshot, history: AgentHistoryItem[] = []): (ExecutionState & { runId?: string }) | undefined {

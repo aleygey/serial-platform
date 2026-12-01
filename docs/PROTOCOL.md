@@ -533,7 +533,7 @@ acknowledge_run_context record_command_capture ping
 
 端口相关消息全部包含 `port`。
 
-`acquire_control` 的 `mode` 线形状仍为 `queue|takeover`，但 v7 不存在通用 Control waiter queue：端口被其他 actor 持有时，`queue` 立即返回 `conflict`，释放、过期和断连不会提升任何 waiter；`cancel_acquire` 只是兼容 no-op，返回 `acquire_cancelled {removed:false}`。Agent 的 `acquire_control` 和 Agent 的旧 `start_run` 均被拒绝；Agent 必须使用原子的 `request_run_start`。`takeover` 只允许 Human，并继续作为明确的强制接管操作。
+`acquire_control` 的 `mode` 线形状仍为 `queue|takeover`，但 v7 不存在通用 Control waiter queue：端口被其他 actor 持有时，`queue` 立即返回 `conflict`，释放、过期和断连不会提升任何 waiter；`cancel_acquire` 只是兼容 no-op，返回 `acquire_cancelled {removed:false}`。Agent 的 `acquire_control` 和 Agent 的旧 `start_run` 均被拒绝；Agent 必须使用原子的 `request_run_start`。`takeover` 只允许 Human。桌面使用 `takeover_run {port, expected: {run_id, control_id, fence}, ttl_ms, request_id}`。后端仅在 Run 及其所属租约均与用户确认的目标一致时接管。支持此操作的服务在 status 中返回 `guarded_run_takeover_supported: true`。
 
 ### Agent Run-start 审批
 
@@ -840,17 +840,17 @@ HTTP MCP 没有认证和 TLS。`--listen` 必须是一个精确的单播接口�
 
 `Origin` 检查只降低浏览器跨站请求风险，不替代认证；非浏览器客户端可以不发送该 header。
 
-initialize 响应声明 `tools.listChanged=false`。`tools/list` 返回固定 19 项：
+initialize 响应声明 `tools.listChanged=false`。`tools/list` 返回固定 18 项：
 
 ```text
-setup_proposal devices model_identity_set read command command_sequence signal macro_list macro_save macro_run wait
+setup_proposal devices model_identity_set read command signal macro_list macro_save macro_run wait
 search monitor_start monitor_list monitor_status monitor_incidents monitor_stop
 run_start run_end
 ```
 
 `tools/call` 的成功与工具错误都放在 MCP tool result 中，结构化值位于 `structuredContent`，紧凑 JSON 文本位于 `content[0].text`。`devices` 是唯一发现工具，只公开 `port`、两级机型身份、Agent 所需状态和有效 Shell/U-Boot 提示符，不公开 Profile 名、Transport/UART、EOL/echo 或写入节奏。`run_start` 在 idle 时直接返回 Run，Human holder 存在时等待显式审批；否决、超时、取消或任一相关连接断开都不返回 Run。`run_end` 以可选 `outcome=completed|aborted` 区分正常完成与异常终止，默认 `completed`；正常完成后立即尝试释放 Control，异常终止只在 `ControlReleased` 权威确认后成功。
 
-`command`/`command_sequence` 完成后必须取得 daemon 的 `command_capture_recorded`，才能把捕获范围作为权威历史交付。若 Human command gate 未确认，物理工具的结构化错误是 `user_command_used`、`no_bytes_written=true`；只有包含准确 Human TX 的 live `read(scope=tail|continue)` 会返回并完成 acknowledgement，`wait` 和 archive read 不会。
+`command` 完成后必须取得 daemon 的 `command_capture_recorded`，才能把捕获范围作为权威历史交付。若 Human command gate 未确认，物理工具的结构化错误是 `user_command_used`、`no_bytes_written=true`；只有包含准确 Human TX 的 live `read(scope=tail|continue)` 会返回并完成 acknowledgement，`wait` 和 archive read 不会。
 
 stdio transport 使用每行一个 JSON-RPC frame。stdout 只写 MCP frame，诊断写 stderr。并发 request 的响应次序可以与请求次序不同，但每个 frame 由一个 writer 完整写出。
 

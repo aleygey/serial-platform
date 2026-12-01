@@ -1,4 +1,4 @@
-import { ArrowDownToLine, Fullscreen, Minimize, Minus, X } from 'lucide-react'
+import { ArrowDownToLine, RotateCw, Fullscreen, Minimize, Minus, X } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import type { ReleaseUpdates } from '../lib/use-release-updates'
 
@@ -49,6 +49,7 @@ export function WindowTitleBar({ children, updates }: { children?: ReactNode; up
     press.current = null
     bridge?.drag?.('end')
   }
+  const UpdateIcon = updates?.phase === 'failed' ? RotateCw : ArrowDownToLine
   return <header className="window-bar" onPointerDown={beginDrag} onPointerMove={moveDrag}
     onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}
     onClickCapture={event => {
@@ -58,8 +59,8 @@ export function WindowTitleBar({ children, updates }: { children?: ReactNode; up
     {children}
     <div className="window-drag-region" aria-hidden="true" />
     {updates?.available && <button type="button" className="window-update" disabled={!updates.available.installable || updates.busy}
-      onClick={updates.install} title={updates.status || '安装更新并重启'} aria-label={'更新并重启至 ' + updates.available.version}>
-      <ArrowDownToLine size={14} aria-hidden />{updates.phase === 'installing' ? '正在更新…' : updates.phase === 'failed' ? '重试更新' : '更新至 ' + updates.available.version}</button>}
+      onClick={updates.install} title={updates.status || '安装更新并重启'} aria-label={(updates.phase === 'failed' ? '重试更新至 ' : '更新并重启至 ') + updates.available.version}>
+      <UpdateIcon size={14} aria-hidden />{updates.phase === 'installing' ? '正在更新…' : updates.phase === 'failed' ? '重试更新' : '更新至 ' + updates.available.version}</button>}
     {bridge && <div className="window-controls" role="group" aria-label="窗口控制">
       <button type="button" aria-label="最小化窗口" title="最小化窗口" onClick={() => bridge.act('minimize')}><Minus aria-hidden size={16} /></button>
       <button type="button" aria-label={screenLabel} title={screenLabel} onClick={() => bridge.act('toggle-fullscreen')}><ScreenIcon aria-hidden size={15} /></button>

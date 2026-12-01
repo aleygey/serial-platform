@@ -48,8 +48,16 @@ button:disabled { cursor: default; }
 .window-bar > nav { flex: 0 0 auto; }
 .window-bar :is(button, a, input, textarea, select, [role='button']), .picker-anchor, [role='dialog'] { app-region: no-drag; }
 .window-drag-region { flex: 1 1 auto; align-self: stretch; min-width: 12px; app-region: drag; }
-.window-update { flex: none; align-self: center; display: inline-flex; align-items: center; gap: .4rem; padding: .4rem .65rem; margin-inline-end: .5rem; color: var(--accent); border-radius: 5px; font-size: .75rem; text-decoration: none; app-region: no-drag; }
-.window-update:hover { background: var(--accent-soft); }
+.window-update {
+  appearance: none; border: 0; background: transparent; box-shadow: none;
+  flex: none; align-self: center; display: inline-flex; align-items: center; gap: .4rem;
+  min-height: 30px; padding: 0 .65rem; margin-inline-end: .4rem; border-radius: 5px;
+  color: var(--text-2); font: inherit; font-size: .75rem; white-space: nowrap; cursor: pointer; app-region: no-drag;
+}
+.window-update:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
+.window-update:active:not(:disabled) { background: var(--surface-3); }
+.window-update:focus-visible { outline-offset: -2px; }
+.window-update:disabled { color: var(--text-3); cursor: default; }
 .window-controls { flex: none; align-self: stretch; display: flex; align-items: stretch; app-region: no-drag; }
 .window-controls button { display: grid; place-items: center; width: 44px; border: 0; background: transparent; color: var(--text-2); app-region: no-drag; }
 .window-controls button:hover { color: var(--text); background: var(--surface-hover); }
@@ -347,6 +355,15 @@ button.outline-trigger:hover, .command-step:hover { background: var(--surface-ho
   display: flex; flex: 1; min-width: 0; height: 31px; align-items: center; gap: 8px;
   padding: 0 6px 0 4px; border: 0; border-radius: 5px; background: transparent; color: var(--text-3); cursor: pointer; text-align: left;
 }
+.idle-policy { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.idle-policy small { flex-basis: 100%; color: var(--text-3); }
+.port-control { flex: none; border: 0; border-radius: 5px; padding: 5px 8px; background: transparent; color: var(--accent); font: inherit; font-size: .75rem; cursor: pointer; }
+.port-control:hover { background: var(--accent-soft); }
+.port-control:disabled { opacity: .55; cursor: wait; }
+.takeover-dialog { margin: auto; color: var(--text); }
+.takeover-dialog::backdrop { background: rgba(3, 7, 11, .68); }
+.capture-status { flex: none; color: var(--warning); font-size: .6875rem; }
+.capture-status[data-tone='failed'] { color: var(--danger); }
 .history-toggle:hover { background: var(--surface-3); }
 .drawer-chevron { flex: none; margin-left: auto; transition: transform .2s ease; }
 .history-toggle[aria-expanded='true'] .drawer-chevron { transform: rotate(180deg); }
@@ -512,7 +529,8 @@ button.outline-trigger:hover, .command-step:hover { background: var(--surface-ho
 .release-check { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .4rem; font-size: .8125rem; }
 .release-check b { margin-inline-start: .35rem; font: inherit; font-family: var(--mono); }
 .release-check small { color: var(--text-2); }
-.release-download { color: var(--accent); text-underline-offset: .2em; }
+.release-download { appearance: none; border: 0; background: transparent; padding: .3rem .5rem; border-radius: 4px; color: var(--accent); font: inherit; cursor: pointer; }
+.release-download:hover:not(:disabled) { background: var(--accent-soft); }
 .macro-catalog .macro-heading { margin: 0 0 6px; }
 .macro-list { padding: 0; }
 .macro-list button { flex-direction: row; }

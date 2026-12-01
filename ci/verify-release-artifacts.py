@@ -98,7 +98,7 @@ def verify_archive(path: Path, root: str, target: str, desktop: str, version: st
         require(required <= files.keys(), f"missing required payloads in {path.name}: {sorted(required - files.keys())}")
         with open_member("BUILD-INFO.json") as stream:
             metadata = json.load(stream)
-        for field, expected in {"version": version, "git_commit": commit, "cargo_profile": "release", "rust_target": target, "mcp_tool_count": 19}.items():
+        for field, expected in {"version": version, "git_commit": commit, "cargo_profile": "release", "rust_target": target, "mcp_tool_count": 18}.items():
             require(metadata.get(field) == expected, f"{path.name}: unexpected {field}: {metadata.get(field)!r}")
         with open_member("MANIFEST.sha256") as stream:
             manifest = checksums(stream.read().decode("utf-8"))

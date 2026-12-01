@@ -97,6 +97,13 @@ impl LoadedConfig {
         })
     }
 
+    /// Other UI preferences can outlive a desktop edit to the shared idle policy.
+    pub fn save_ui_preferences(&mut self) -> Result<()> {
+        let latest = Self::load(Some(self.path.clone()))?;
+        self.config.orphan_run_timeout_seconds = latest.config.orphan_run_timeout_seconds;
+        self.save()
+    }
+
     pub fn save(&self) -> Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)

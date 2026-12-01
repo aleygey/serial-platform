@@ -132,9 +132,9 @@ serial profile detach --port COM4 --transport
 
 ## 任务记录与输出高亮
 
-任务记录按从旧到新显示，最新 Run 在底部。历史树是严格三层：顶层是带独立状态色的 Run 标题；第二层缩进 4 列，只显示每个 `command` / `command_sequence` action 的 description；第三层缩进 8 列，只显示具体命令。新的 Agent action 到达时，TUI 会退出正在浏览的旧子层级并回到它所属的 Run；同一 action 的 TX 分块或 sequence 后续 step 只合并进原记录，不重复重置。Monitor 新 incident 只更新对应 Monitor，不强制改变当前选择。
+任务记录按从旧到新显示，最新 Run 在底部。历史树是严格三层：顶层是带独立状态色的 Run 标题；第二层缩进 4 列，只显示每个 `command` action 的 description；第三层缩进 8 列，只显示具体命令。新的 Agent action 到达时，TUI 会退出正在浏览的旧子层级并回到它所属的 Run；同一 action 的 TX 分块或 sequence 后续 step 只合并进原记录，不重复重置。Monitor 新 incident 只更新对应 Monitor，不强制改变当前选择。
 
-用 `↑` / `↓` 在当前层级选择，用 `→` 依次从 Run 进入 description、再进入具体命令，用 `←` 逐层返回。普通 `command` 的第三层只有一条具体命令；`command_sequence` 的第三层按 step 顺序列出多条命令，上下选择时同步定位各自的串口证据。Monitor 按 `→` 进入 matcher，再按 `→` 进入 incident；选择 incident 后按它的 `serial_range` 跳转串口证据。命令捕获和 incident 属于旧后端周期，或完整范围已从本地窗口淘汰时，TUI 会从 journal 回取原周期的完整连续区间并高亮 RX；retention gap、缺失、超限或查询失败会返回实时尾并明确提示，不显示可能误导的局部证据。
+用 `↑` / `↓` 在当前层级选择，用 `→` 依次从 Run 进入 description、再进入具体命令，用 `←` 逐层返回。普通 `command` 的第三层只有一条具体命令；`command(steps)` 的第三层按 step 顺序列出多条命令，上下选择时同步定位各自的串口证据。Monitor 按 `→` 进入 matcher，再按 `→` 进入 incident；选择 incident 后按它的 `serial_range` 跳转串口证据。命令捕获和 incident 属于旧后端周期，或完整范围已从本地窗口淘汰时，TUI 会从 journal 回取原周期的完整连续区间并高亮 RX；retention gap、缺失、超限或查询失败会返回实时尾并明确提示，不显示可能误导的局部证据。
 
 选择具体命令时，新记录优先使用 daemon 持久化的 `command_capture_completed` 权威范围，其中包含 TX、evidence 序号、RX stream offsets、完成方式和置信度。它直接限定真正属于该命令的输出，不会因为后续重复提示符而漂移。
 
@@ -146,7 +146,7 @@ contains | regex | shell_prompt | uboot_prompt
 
 旧记录推断不会拿面板中的命令字符串和某一行 RX 做全串相等比较：起点绑定 TX 的 daemon epoch、generation、sequence、operation/run 标识，且不能越过下一条外部 TX 或硬边界，终点才由上述 matcher 确认；界面会明确标为 inferred。echo=On 时 serial-mcp 另用预期 TX 字节确认设备回显；长命令越过目标 TTY 列宽时，跨 RX event 的 `CRLF` / `CRCRLF` 物理硬换行都按逻辑连续命令处理。明确的 `CRCRLF` 回显可安全剥离；普通 `CRLF` 与真实输出换行存在字节级歧义，因此只在达到合理终端列宽后参与匹配，同时保留原始 RX、把置信度降为 medium 并返回 warning，避免静默吞掉串口证据。
 
-TUI 从命令后的 RX 开始匹配第一个完成边界，并将设备 echo、返回内容和完成边界组成的捕获区域定位到主终端、使用独立底色高亮。`command_sequence` 每个 step 使用自己的 TX 起点、下一 step 上界和 matcher 独立定位。本地同周期窗口只有在捕获区间完整可信时才直接高亮，否则异步读取 journal；缺口不会降级成局部高亮。没有 matcher 或持久记录也没有匹配时，仅临时展示命令文本，不修改持久 RX 画面。
+TUI 从命令后的 RX 开始匹配第一个完成边界，并将设备 echo、返回内容和完成边界组成的捕获区域定位到主终端、使用独立底色高亮。`command(steps)` 每个 step 使用自己的 TX 起点、下一 step 上界和 matcher 独立定位。本地同周期窗口只有在捕获区间完整可信时才直接高亮，否则异步读取 journal；缺口不会降级成局部高亮。没有 matcher 或持久记录也没有匹配时，仅临时展示命令文本，不修改持久 RX 画面。
 
 默认 inline content 高度为 5 行，可在“设置 → 终端界面显示设置”中修改 `agent_history_rows` 为 3–20。小终端使用独立详情视图，展开状态不会因滚轮或实时输出自动折叠；长详情用 `Shift+↑` / `Shift+↓` 滚动。
 

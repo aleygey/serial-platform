@@ -1,6 +1,6 @@
 # Macro Script v1
 
-Macro 是在 seriald 内执行的有界串口脚本，不是宿主机 JavaScript、Shell 或 Python。人和 Agent 使用同一个目录、语言、参数规则与执行器。`command` 用于单条命令，`command_sequence` 保留用于 1–8 步线性依赖；需要循环、条件或重复使用的流程使用 Macro。
+Macro 是在 seriald 内执行的有界串口脚本，不是宿主机 JavaScript、Shell 或 Python。人和 Agent 使用同一个目录、语言、参数规则与执行器。`command` 可单步执行，或通过 `steps` 一次提交 1–8 步已知线性操作；需要循环、条件或重复使用的流程使用 Macro。
 
 ## AI 如何使用
 

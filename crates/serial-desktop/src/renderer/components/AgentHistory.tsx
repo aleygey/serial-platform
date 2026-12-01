@@ -1,4 +1,4 @@
-import { ChevronDown, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
 import { memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useReducedMotion } from 'motion/react'
 import { Disclosure, DisclosureContent } from './ui/disclosure'
@@ -54,7 +54,7 @@ export const AgentHistory = memo(function AgentHistory({ view, visible, items, p
   const runKeys = new Set(runs.map(run => run.id))
   const actions = items.filter(item => item.kind === 'command')
   const currentGroup = actions.find(action => action.id === currentActionId)
-  const liveNode = currentGroup && currentCommand && (openRows[currentGroup.id] ?? true)
+  const liveNode = currentGroup && currentCommand && openRows[currentGroup.id]
     ? `${currentGroup.id}/${currentCommand.firstSeq}` : currentGroup?.id ?? (activeRunId ? 'start:' + activeRunId : undefined)
   const reduced = useReducedMotion() || paused
   const [selectedRun, setSelectedRun] = useState<string>()
@@ -128,7 +128,7 @@ export const AgentHistory = memo(function AgentHistory({ view, visible, items, p
         </div>
       </div>
     }
-    const open = openRows[action.id] ?? true
+    const open = openRows[action.id] ?? false
     const multi = action.actionKind === 'trigger' || action.actionKind === 'sequence' || action.commands.length > 1
     const marks = action.commands.map((command, index) => ({
       index: command.stepIndex ?? index, ...commandState(command, command === currentCommand),
@@ -152,7 +152,8 @@ export const AgentHistory = memo(function AgentHistory({ view, visible, items, p
     return <div className="outline-action" key={action.id}>
       <button className="outline-trigger action-trigger" type="button" data-rail-node={action.id} data-rail-tone={state?.tone} data-depth="0"
         title={detail} aria-label={detail} aria-expanded={open} aria-controls={scope + action.id} onClick={() => toggle(action.id, open, action.runId)}>
-        <span className="outline-label"><strong className="command-ink" data-tone={state?.tone}>{name}</strong></span>
+        <span className="outline-label"><ChevronRight size={13} aria-hidden /><strong className="command-ink" data-tone={state?.tone}>{name}</strong></span>
+        {state && (state.tone === 'waiting' || state.tone === 'failed') && <small className="capture-status" data-tone={state.tone}>{state.label}</small>}
         {multi && <StepPlayer steps={marks} total={action.stepCount} label={stepLabel} paused={paused} />}
       </button>
       <OutlineBranch id={scope + action.id} open={open} reduced={!!reduced}>
@@ -211,8 +212,8 @@ export const AgentHistory = memo(function AgentHistory({ view, visible, items, p
           const focusGroup = groups.find(action => focusedRow === action.id || focusedRow?.startsWith(action.id + '/'))
           const lastGroup = groups.at(-1)
           const lastCommand = lastGroup?.commands.at(-1)
-          const historicalNode = focusGroup ? (openRows[focusGroup.id] !== false ? focusedRow : focusGroup.id)
-            : lastGroup && lastCommand && openRows[lastGroup.id] !== false ? `${lastGroup.id}/${lastCommand.firstSeq}` : lastGroup?.id
+          const historicalNode = focusGroup ? (openRows[focusGroup.id] ? focusedRow : focusGroup.id)
+            : lastGroup && lastCommand && openRows[lastGroup.id] ? `${lastGroup.id}/${lastCommand.firstSeq}` : lastGroup?.id
           return <section className="run-block" key={run.id} aria-label={run.label}>
             <div className="run-row">
               <button type="button" className="outline-trigger run-trigger" title={run.label + ' · ' + runStatus(run.status)} aria-label={run.label + ' · ' + runStatus(run.status)} aria-expanded={open} aria-controls={scope + run.id} onClick={() => toggle(run.id, open, id)}>

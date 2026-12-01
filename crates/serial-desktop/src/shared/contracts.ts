@@ -83,6 +83,13 @@ export interface ControlLease {
   expires_wall_time_ns: number
 }
 
+export interface RunIdlePolicy { seconds: number; overridden: boolean }
+
+export type ManualControlAction =
+  | { type: 'acquire' }
+  | { type: 'takeover'; run_id: string; control_id: string; fence: number }
+  | { type: 'release'; control_id: string; fence: number }
+
 export interface PendingRunStartApproval {
   id: string
   port: string
@@ -316,6 +323,8 @@ export interface DesktopBridge {
   saveMacro(definition: MacroSaveRequest): Promise<{ catalog_revision: number; definition: MacroDefinition }>
   runMacro(port: string, spec: MacroRunRequest): Promise<MacroExecution>
   cancelMacro(port: string, executionId: string): Promise<MacroExecution>
+  runIdlePolicy(seconds?: number): Promise<RunIdlePolicy>
+  changeControl(port: string, action: ManualControlAction): Promise<void>
   decideRunStart(port: string, approvalId: string, decision: RunStartDecision): Promise<void>
   setPortOpen(port: string, open: boolean): Promise<void>
   setPortModel(port: string, family: string | null, name: string | null, expectedRevision: number): Promise<void>

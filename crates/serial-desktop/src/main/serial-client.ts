@@ -22,6 +22,7 @@ import type {
   PendingRunStartApproval,
   PortDescriptor,
   RunStartDecision,
+  ManualControlAction,
   SerialConfigurationDraft,
   PortSnapshot,
   TimelineEvent,
@@ -39,6 +40,7 @@ import { ReconnectLoop } from './reconnect-loop'
 import { isApprovalActionable } from '../shared/run-start'
 
 interface StatusResponse {
+  guarded_run_takeover_supported?: boolean
   server_id: string
   daemon_epoch: string
   protocol_version: number
@@ -153,6 +155,7 @@ export class SerialClient extends EventEmitter {
   private modelFamilies: ModelFamily[] = []
   private readonly events = new Map<string, TimelineEvent[]>()
   private socket?: WebSocket
+  private manualRenewals = new Map<string, { leaseId: string; timer: ReturnType<typeof setTimeout> }>()
   private readySocket?: WebSocket
   private stopped = false
   private connectionVersion = 0
@@ -583,7 +586,7 @@ export class SerialClient extends EventEmitter {
       if (['running', 'stopping'].includes(result.execution.status) && Date.now() - session.renewedAt >= 3_000) {
         const renewed = await this.control({
           type: 'renew_control', request_id: randomUUID(), port, control_id: session.lease.id,
-          fence: session.lease.fence, ttl_ms: 15_000
+          fence: session.lease.fence, ttl_ms: session.release ? 15_000 : 60_000
         }) as { lease?: ControlLease }
         if (!renewed.lease) throw new Error('宏控制权续租失败')
         session.lease = renewed.lease
@@ -634,6 +637,52 @@ export class SerialClient extends EventEmitter {
     return timing
   }
 
+  async changeControl(port: string, action: ManualControlAction): Promise<void> {
+    const socket = this.readySocket
+    const slot = this.status?.ports.find(item => item.config.port === port)
+    if (!socket || !this.actor || !slot || slot.session_state !== 'online') throw new Error('串口尚未连接')
+    if (this.macroStartingPorts.has(port) || this.macroSessions.has(port)) throw new Error('请先结束本机正在运行的宏')
+    const request = { port, request_id: randomUUID() }
+    if (action.type === 'release') {
+      const lease = slot.control
+      if (!lease || lease.owner.id !== this.actor.id || lease.id !== action.control_id || lease.fence !== action.fence) {
+        throw new Error('串口的控制权已变更，请查看最新状态')
+      }
+      await this.control({ ...request, type: 'release_control', control_id: lease.id, fence: lease.fence }, socket)
+      if (this.manualRenewals.get(port)?.leaseId === lease.id) this.clearManualRenewal(port)
+    } else {
+      if (action.type !== 'acquire' && action.type !== 'takeover') throw new Error('未知的串口控制操作')
+      if (action.type === 'takeover' && !this.status?.guarded_run_takeover_supported) throw new Error('请将串口后端 seriald 升级至 0.9.11 或更新版本后再接管')
+      const message = action.type === 'acquire'
+        ? { type: 'acquire_control', mode: 'queue' }
+        : { type: 'takeover_run', expected: { run_id: action.run_id, control_id: action.control_id, fence: action.fence } }
+      const result = await this.control({ ...request, ...message, ttl_ms: 60_000 }, socket) as { type: string; lease?: ControlLease }
+      if (result.type !== 'control_granted' || !result.lease) throw new Error('未获得串口控制权，请刷新串口状态')
+      if (this.readySocket === socket) this.scheduleManualRenewal(port, result.lease, socket)
+    }
+    this.activityRevision++
+    this.scheduleActivityRefresh(0)
+  }
+
+  private clearManualRenewal(port: string): void {
+    clearTimeout(this.manualRenewals.get(port)?.timer)
+    this.manualRenewals.delete(port)
+  }
+
+  private scheduleManualRenewal(port: string, lease: ControlLease, socket: WebSocket): void {
+    this.clearManualRenewal(port)
+    const timer = setTimeout(async () => {
+      try {
+        await this.control({ type: 'renew_control', request_id: randomUUID(), port, control_id: lease.id, fence: lease.fence, ttl_ms: 60_000 }, socket)
+        if (this.readySocket === socket && this.manualRenewals.get(port)?.timer === timer) this.scheduleManualRenewal(port, lease, socket)
+      } catch {
+        if (this.manualRenewals.get(port)?.timer === timer) this.clearManualRenewal(port)
+        this.scheduleActivityRefresh(0)
+      }
+    }, 20_000)
+    this.manualRenewals.set(port, { leaseId: lease.id, timer })
+  }
+
   async decideRunStart(port: string, approvalId: string, decision: RunStartDecision): Promise<void> {
     const configured = this.status?.ports.find((item) => item.config.port === port)
     const approval = configured?.pending_run_start
@@ -657,6 +706,7 @@ export class SerialClient extends EventEmitter {
   }
 
   async stop(): Promise<void> {
+    for (const port of this.manualRenewals.keys()) this.clearManualRenewal(port)
     for (const session of this.macroSessions.values()) if (session.timer) clearTimeout(session.timer)
     this.macroSessions.clear()
     this.macroStartingPorts.clear()
@@ -1124,6 +1174,7 @@ export class SerialClient extends EventEmitter {
   }
 
   private async reconnectSocket(): Promise<void> {
+    for (const port of this.manualRenewals.keys()) this.clearManualRenewal(port)
     this.connectionVersion += 1
     this.reconnectLoop.cancel()
     const socket = this.socket
@@ -1145,6 +1196,7 @@ export class SerialClient extends EventEmitter {
 
   private onSocketClose(socket: WebSocket): void {
     if (this.stopped || this.socket !== socket) return
+    for (const port of this.manualRenewals.keys()) this.clearManualRenewal(port)
     const wasReady = this.readySocket === socket
     this.socket = undefined
     if (wasReady) this.readySocket = undefined
