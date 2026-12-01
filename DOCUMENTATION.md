@@ -203,7 +203,7 @@ journal 使用分段二进制记录、CRC 和断尾恢复。默认单段 64 MiB�
 
 ## Agent 命令与输出定位
 
-`command`/`command_sequence` 的每一步都先产生带 `run_id`、`operation_id` 和 description 的 confirmed TX。捕获完成后，adapter 向 daemon 发送 `RecordCommandCapture`，报告：
+`command` 的每一步都先产生带 `run_id`、`operation_id` 和 description 的 confirmed TX。捕获完成后，adapter 向 daemon 发送 `RecordCommandCapture`，报告：
 
 - daemon epoch 与 serial generation；
 - Run、operation 和 confirmed TX event seq；
@@ -236,9 +236,9 @@ TUI 和 App 以这条 durable capture 作为命令历史定位的主索引：先
 
 TX 上的 `command_capture_matchers` 仍随 description 和可选 `command_sequence_*` 分组字段持久化，但只用于读取旧历史或 capture event 缺失时的 legacy fallback。v7 新记录不能把 matcher 的再次扫描结果冒充 daemon-validated capture；后来修改 Model Profile 也不会改写任何已经持久化的 matcher 或 capture。
 
-`command_sequence` 在一个 MCP 调用中执行 1–8 个已知依赖步骤。每个非最终步骤必须配置 `expect` 或 `regex`；只有匹配后才发送下一条，任何失败都会停止剩余写入。每个步骤保留独立描述、命令 bytes、matcher 与执行状态，整体用 `sequence_id` 和总任务描述分组。
+`command(steps)` 在一个 MCP 调用中执行 1–8 个已知依赖步骤。每个非最终步骤必须配置 `expect` 或 `regex`；只有匹配后才发送下一条，任何失败都会停止剩余写入。每个步骤保留独立描述、命令 bytes、matcher 与执行状态，整体用 `sequence_id` 和总任务描述分组。
 
-任务与命令记录使用三层树模型：第一层是 Run 及其状态，第二层是 `command` / `command_sequence` action 的 description，第三层是实际发送的命令。普通 `command` 只有一个第三层子项；`command_sequence` 按 step 顺序列出多个子项，每个 step 按自己的 operation/capture 独立定位。还没有权威 capture 时只显示 pending/临时状态；本地证据不完整时必须等待 journal 的完整连续结果，不改写串口历史，也不降级展示局部尾部。
+任务与命令记录使用三层树模型：第一层是 Run 及其状态，第二层是 `command` action 的 description，第三层是实际发送的命令。普通 `command` 只有一个第三层子项；`command(steps)` 按 step 顺序列出多个子项，每个 step 按自己的 operation/capture 独立定位。还没有权威 capture 时只显示 pending/临时状态；本地证据不完整时必须等待 journal 的完整连续结果，不改写串口历史，也不降级展示局部尾部。
 
 ## Trigger 与 Monitor
 
@@ -305,10 +305,10 @@ renderer 是 React 视图，不直接访问后端。控制台为三栏布局：�
 
 Streamable HTTP 没有认证和 TLS。listener 必须是一个精确单播地址，拒绝 IPv4/IPv6 unspecified、multicast 和 IPv4 broadcast；非 loopback 只允许用于受信 host-only VM interface，进程会打印安全警告，并要求用主机防火墙限制访问。`Origin` 可以省略；存在时必须是同端口、无 credentials/path/query/fragment 的 `http://` origin，host 是 listener 的精确 numeric IP。仅当 listener 本身为 loopback 时额外允许 `localhost`。这项检查是浏览器跨站缓解，不是认证，不能据此把 endpoint 暴露到 LAN 或公共网络。
 
-两种 transport 共享以下固定 19 个工具和相同结构化结果：
+两种 transport 共享以下固定 18 个工具和相同结构化结果：
 
 ```text
-setup_proposal devices model_identity_set read command command_sequence signal macro_list macro_save macro_run wait
+setup_proposal devices model_identity_set read command signal macro_list macro_save macro_run wait
 search monitor_start monitor_list monitor_status monitor_incidents monitor_stop
 run_start run_end
 ```
@@ -319,7 +319,7 @@ MCP 公开面中，`devices` 是唯一的设备发现工具：它返回串口名
 
 HTTP adapter 还提供仅供统一启动器使用的 `GET /health`。启动器据此确认精确 IP:3211 上确实是 protocol v9 `serial-mcp`，并且它连接的 `server_id`、`daemon_epoch` 和 endpoint 与当前选中的 `seriald` 完全一致；普通 TCP listener、旧协议 adapter 或连接到另一后端的 adapter 都不会被误复用。HTTP adapter 在启动时固定这组后端身份，若同一 endpoint 换成新的 daemon epoch，会拒绝重连，重启 adapter 后才会发布并使用新身份。
 
-`run_start` 在 idle 时得到原子 grant+Run，在 Human holder 存在时等待该 holder 的显式批准。`command` 和 `command_sequence` 只有在 daemon 持久化权威 capture 后才把完成范围交付给模型。Human command 触发 read gate 时，物理工具返回 `user_command_used`；live `read(scope=tail|continue)` 必须实际包含 Human TX 才会 ACK，`wait` 和 archive read 不会。
+`run_start` 在 idle 时得到原子 grant+Run，在 Human holder 存在时等待该 holder 的显式批准。`command` 只有在 daemon 持久化权威 capture 后才把完成范围交付给模型。Human command 触发 read gate 时，物理工具返回 `user_command_used`；live `read(scope=tail|continue)` 必须实际包含 Human TX 才会 ACK，`wait` 和 archive read 不会。
 
 没有命令行 timeout override 时，adapter 监视共享 `serialctl.toml` 的 `orphan_run_timeout_seconds`；TUI 保存设置后运行中的 stdio/HTTP MCP 自动应用新值。
 

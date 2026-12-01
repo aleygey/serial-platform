@@ -9194,7 +9194,7 @@ impl App {
         let rows = self.agent_history_rows.to_string();
         if let Some(loaded) = &mut self.config {
             loaded.config.agent_history_rows = Some(self.agent_history_rows);
-            match loaded.save() {
+            match loaded.save_ui_preferences() {
                 Ok(()) => menu.message = trf("menu.display.saved", &[&rows]),
                 Err(error) => {
                     menu.message = trf(
@@ -10556,7 +10556,7 @@ impl App {
                         .retain(|value| value != &identity);
                     config.config.recent_models.insert(0, identity);
                     config.config.recent_models.truncate(8);
-                    if let Err(error) = config.save() {
+                    if let Err(error) = config.save_ui_preferences() {
                         tracing::warn!(%error, "save recent models");
                     }
                 }
@@ -10713,7 +10713,7 @@ impl App {
         i18n::set_lang(next);
         if let Some(loaded) = &mut self.config {
             loaded.config.language = Some(next);
-            if let Err(error) = loaded.save() {
+            if let Err(error) = loaded.save_ui_preferences() {
                 tracing::warn!(%error, "failed to persist the language preference");
             }
         }
@@ -12458,7 +12458,7 @@ pub async fn run(
     // overwrite a language or display change when the console exits.
     let mut latest_config = app.config.take().unwrap_or(loaded);
     latest_config.config.last_port = Some(app.selected_port());
-    if let Err(error) = latest_config.save() {
+    if let Err(error) = latest_config.save_ui_preferences() {
         tracing::warn!(%error, "failed to persist the last selected Port");
     }
     result

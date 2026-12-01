@@ -12,6 +12,7 @@ import type {
   ModelProfile,
   PortSnapshot,
   RunStartDecision,
+  ManualControlAction,
   SerialConfigurationDraft,
   TimelineEvent
 } from '../shared/contracts'
@@ -126,6 +127,11 @@ export class DesktopCoordinator {
         ? { status: 'uncertain', message }
         : { status: 'rejected', message }
     }
+  }
+
+  async changeControl(port: string, action: ManualControlAction): Promise<void> {
+    await this.requireClient().changeControl(port, action)
+    await this.publishSnapshot()
   }
 
   async decideRunStart(port: string, approvalId: string, decision: RunStartDecision): Promise<void> {

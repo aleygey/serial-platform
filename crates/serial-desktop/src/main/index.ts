@@ -2,8 +2,9 @@ import { writeSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, shell } from 'electron'
+import { runIdlePolicy } from './local-service'
 import { DesktopCoordinator } from './coordinator'
-import type { DesktopPreferences, MacroListQuery, MacroRunRequest, MacroSaveRequest, ModelFamily, ModelProfile, RunStartDecision, SerialConfigurationDraft } from '../shared/contracts'
+import type { DesktopPreferences, MacroListQuery, MacroRunRequest, MacroSaveRequest, ManualControlAction, ModelFamily, ModelProfile, RunStartDecision, SerialConfigurationDraft } from '../shared/contracts'
 import { HELP, startupAction } from './startup'
 import { GracefulQuitGate } from './graceful-quit'
 import { installWindowControls, titleBarOptions } from './window-controls'
@@ -101,6 +102,8 @@ function installIpc(): void {
   ipcMain.handle('serial:macro-save', (_event, definition: MacroSaveRequest) => coordinator!.saveMacro(definition))
   ipcMain.handle('serial:macro-run', (_event, port: string, spec: MacroRunRequest) => coordinator!.runMacro(port, spec))
   ipcMain.handle('serial:macro-cancel', (_event, port: string, executionId: string) => coordinator!.cancelMacro(port, executionId))
+  ipcMain.handle('serial:run-idle-policy', (_event, seconds?: number) => runIdlePolicy(seconds))
+  ipcMain.handle('serial:change-control', (_event, port: string, action: ManualControlAction) => coordinator!.changeControl(port, action))
   ipcMain.handle('serial:decide-run-start', (
     _event,
     port: string,

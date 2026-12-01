@@ -14,13 +14,14 @@ interface Props {
   outcome?: ExecutionState
   toggleRef?: React.Ref<HTMLButtonElement>
   expanded: boolean
+  controls?: React.ReactNode
   historyId: string
   onToggleHistory: () => void
   paused: boolean
   onToggleMotion: () => void
 }
 
-export function AgentDock({ port, orbColor, activity, command, action, outcome, toggleRef, expanded, historyId, onToggleHistory, paused, onToggleMotion }: Props) {
+export function AgentDock({ port, orbColor, activity, command, action, outcome, controls, toggleRef, expanded, historyId, onToggleHistory, paused, onToggleMotion }: Props) {
   const reduced = useReducedMotion()
   const current = command && (displayCommand(command.text) || 'Enter')
   const state = command && commandState(command, true)
@@ -45,6 +46,7 @@ export function AgentDock({ port, orbColor, activity, command, action, outcome, 
       <ChevronUp className="drawer-chevron" size={14} aria-hidden />
     </button>
 
+    {controls}
     <span className="sr-only" role="status">{status.label}</span>
   </div>
 }

@@ -35,6 +35,7 @@ export function installQaBridge(): boolean {
       port.head_seq = snapshot.events[port.config.port].at(-1)?.seq ?? 0
     }
   }
+  let idleSeconds = 1800
   let macroTimer: number | undefined
   let execution: MacroExecution | undefined
   const macros = new Map<string, MacroDefinition>(demo ? [[previewMacro.id, previewMacro]] : [])
@@ -153,6 +154,23 @@ export function installQaBridge(): boolean {
       window.clearInterval(macroTimer)
       emitMacro({ ...execution, status: 'cancelled' })
       return execution
+    },
+    runIdlePolicy: async seconds => ({ seconds: idleSeconds = seconds ?? idleSeconds, overridden: false }),
+    changeControl: async (port, action) => {
+      const slot = snapshot.configuredPorts.find(item => item.config.port === port)
+      if (!slot || !online(port)) throw new Error('串口离线')
+      const lease = slot.control
+      if (action.type === 'takeover') {
+        if (!lease || lease.id !== action.control_id || lease.fence !== action.fence || !slot.active_run || slot.active_run.id !== action.run_id) throw new Error('任务已变更')
+        append(port, { kind: 'run_aborted', direction: 'none', text: '', run_id: action.run_id, metadata: { run: slot.active_run } })
+      } else if (action.type === 'release') {
+        if (lease?.owner.id !== human.id || lease.id !== action.control_id || lease.fence !== action.fence) throw new Error('控制权已变更')
+      } else if (lease) throw new Error('串口已占用')
+      const now = Date.now() * 1_000_000
+      const control = action.type === 'release' ? null : { id: crypto.randomUUID(), owner: human, epoch: slot.daemon_epoch,
+        generation: slot.generation, fence: (lease?.fence ?? 0) + 1, issued_wall_time_ns: now, expires_wall_time_ns: now + 60_000_000_000 }
+      snapshot = { ...snapshot, configuredPorts: snapshot.configuredPorts.map(item => item.config.port === port ? { ...item, control, active_run: null, run_context: null } : item) }
+      publish()
     },
     decideRunStart: async () => undefined,
     setPortOpen: async (port, open) => {

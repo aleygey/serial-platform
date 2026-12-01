@@ -375,6 +375,37 @@ export function ModelFamilyEditor({ families, configuredPorts, onSave }: { famil
   )
 }
 
+function RunIdleSettings() {
+  const [policy, setPolicy] = useState<import('../../shared/contracts').RunIdlePolicy>()
+  const [value, setValue] = useState('')
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let active = true
+    window.serial.runIdlePolicy().then(result => {
+      if (active) { setPolicy(result); setValue(String(result.seconds)) }
+    }).catch(error => { if (active) setStatus(String(error)) })
+    return () => { active = false }
+  }, [])
+  const seconds = Number(value)
+  const valid = value.trim() !== '' && Number.isSafeInteger(seconds) && (seconds === 0 || seconds >= 300)
+  async function save() {
+    setBusy(true)
+    try { setPolicy(await window.serial.runIdlePolicy(seconds)); setStatus('已保存') }
+    catch (error) { setStatus(String(error)) }
+    finally { setBusy(false) }
+  }
+  return <fieldset><legend>本机 Agent Run</legend>
+    <div className="idle-policy"><label className="endpoint-field"><span>空闲回收（秒）</span>
+      <input type="number" min="0" step="1" value={value} disabled={!policy || policy.overridden || busy}
+        onChange={event => { setValue(event.target.value); setStatus('') }} /></label>
+      <button className="setup-secondary" type="button" disabled={!policy || policy.overridden || !valid || seconds === policy.seconds || busy}
+        onClick={() => void save()}>保存期限</button>
+      <small role="status">{status || (policy?.overridden ? '期限由本机 MCP 启动参数指定' : '默认 30 分钟。空闲达到期限后释放串口，可填 300 秒以上或 0（不限时）。')}</small>
+    </div>
+  </fieldset>
+}
+
 function ApplicationSettings({ preferences, onSave, serviceControls, backendConnected, updates }: Pick<Props, 'preferences' | 'serviceControls' | 'backendConnected' | 'updates'> & { onSave: Props['onSavePreferences'] }): React.JSX.Element {
   const [address, setAddress] = useState(preferences.endpoint)
   useEffect(() => setAddress(preferences.endpoint), [preferences.endpoint])
@@ -415,6 +446,7 @@ function ApplicationSettings({ preferences, onSave, serviceControls, backendConn
         </label>
       </MoreFields>
     </fieldset>
+    <RunIdleSettings />
     {updates && <fieldset><legend>软件更新</legend>
       <div className="release-check">
         <span>当前版本 <b>{updates.installed}</b></span>

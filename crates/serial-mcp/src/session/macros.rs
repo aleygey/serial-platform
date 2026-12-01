@@ -44,7 +44,7 @@ impl SessionState {
                 // Exactly one start is sent. A lost acknowledgement never replays a script.
                 let request = ClientMessage::MacroStart {
                     request_id,
-                    port,
+                    port: port.clone(),
                     control_id: lease.id,
                     fence: lease.fence,
                     daemon_epoch,
@@ -76,7 +76,7 @@ impl SessionState {
                         ))
                     }
                     Err(error) if is_control_loss_rejection(&error) => {
-                        self.disconnect();
+                        self.forget_port(&port);
                         bail!(
                             "human_takeover_or_control_revoked: Macro was rejected before starting; run_id={expected_run_id}; no_bytes_written=true: {error}"
                         )

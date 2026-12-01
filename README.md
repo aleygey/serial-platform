@@ -10,7 +10,7 @@ Serial Platform 是一个面向人和 Agent 协同操作的通用串口平台。
 - **一个物理写入者**：`seriald` 独占串口句柄，通过带 fencing 的 Control 串行化人和 Agent 的写入。
 - **同一份事实记录**：RX、确认后的 TX、Control、Run、Macro、断连和重配事件进入同一条带序号时间线。
 - **历史跨客户端重开保留**：日志由后端持久化；关闭再打开 TUI 或 App 不会清空已有串口记录。
-- **人和 Agent 各自适合的界面**：人使用 TUI 或 Electron App，Agent 使用 19 个 MCP 工具；三者共享同一个后端状态。
+- **人和 Agent 各自适合的界面**：人使用 TUI 或 Electron App，Agent 使用 18 个 MCP 工具；三者共享同一个后端状态。
 - **配置分层清楚**：Transport Profile 管物理 UART 参数；Model Profile 只管提示符、换行、设备回显解析和写入节奏；Model Family 目录独立管理“一级机型系列 → 二级具体机型”，与行为 Profile 可以独立切换。
 
 ## 快速开始
@@ -158,7 +158,7 @@ TUI 顶部只显示串口名和连接状态；串口输出标题只显示当前�
 - `Ctrl-] a` 打开宏目录，查看或编辑脚本、参数、共享状态与适用机型，按固定 revision 试运行或停止。
 - `Alt-1` 到 `Alt-9` 快速切换端口；`Ctrl-] ?` 打开完整帮助。
 
-任务与命令记录按从旧到新排列，采用 Run 标题 → action description → 具体命令的三层树。第二层缩进 4 列且不混入命令；第三层缩进 8 列，普通 `command` 显示一条，`command_sequence` 按 step 顺序显示多条。新的 Agent action 到达时，TUI 退回它所属的 Run；同一 sequence 的后续 step 或同一 TX 的分块只更新原 action。进入 action 或具体 step 时会定位并高亮设备回显、返回内容和完成边界。命令属于旧的后端周期或本地窗口已淘汰完整捕获区间时，TUI 会按原周期、命令序号和持久 matcher 从 journal 精确回取；只有从 TX 到完成边界完整连续时才显示 RX 高亮。retention gap、缺失、超限或查询失败会回到实时尾并明确提示，不把局部尾部伪装成完整结果。没有 matcher 时只临时显示命令文本，不污染串口历史。
+任务与命令记录按从旧到新排列，采用 Run 标题 → action description → 具体命令的三层树。第二层缩进 4 列且不混入命令；第三层缩进 8 列，普通 `command` 显示一条，`command(steps)` 按 step 顺序显示多条。新的 Agent action 到达时，TUI 退回它所属的 Run；同一 sequence 的后续 step 或同一 TX 的分块只更新原 action。进入 action 或具体 step 时会定位并高亮设备回显、返回内容和完成边界。命令属于旧的后端周期或本地窗口已淘汰完整捕获区间时，TUI 会按原周期、命令序号和持久 matcher 从 journal 精确回取；只有从 TX 到完成边界完整连续时才显示 RX 高亮。retention gap、缺失、超限或查询失败会回到实时尾并明确提示，不把局部尾部伪装成完整结果。没有 matcher 时只临时显示命令文本，不污染串口历史。
 
 Monitor 也显示在同一记录栏：按 `→` 进入查看 matcher，再按 `→` 进入 incident 层；用 `↑` / `↓` 选择 incident 后，根据它的 `serial_range` 跳转并高亮对应串口证据。如果 incident 属于旧的后端周期，或对应内容已从 TUI 本地窗口淘汰，TUI 会按周期和序号范围从 journal 读取完整连续证据；若持久历史已有 retention gap 或范围不完整，则明确提示，且不显示可能误导的局部结果。
 
@@ -171,6 +171,8 @@ TUI 菜单分成“修改当前串口配置”“创建配置”“设置”“�
 - “创建配置”还提供删除未绑定的串口/机型 Profile；删除前必须确认，并用配置 revision 防止旧页面覆盖并发更新。配置机型名时，按 `D` / `Delete` 可删除未绑定的一级系列或二级具体机型；删除一级系列会一并删除其下的具体机型名。
 - “设置”下分别配置 `agent_history_rows`（3–20，默认 5）和 `orphan_run_timeout_seconds`（默认 1800 秒；`0` 表示不限时）。MCP 设置保存后自动生效，不需要手动重启。
 - 菜单底部只显示一行按键指南；高亮配置项后按 `?` 查看该项说明。
+
+桌面控制台默认折叠具体命令。点击任务说明展开，点击命令定位证据。丢失 Run 句柄时，点击该串口的「人工接管」，核对任务后中止并接管，再点「释放控制」让其他 Agent 使用。默认空闲回收期限为 30 分钟，可在「配置 → 应用」修改本机 MCP 设置。
 
 ## Electron App
 
@@ -189,12 +191,12 @@ App 默认连接配置的本地后端；后端不存在且启用了自动启动�
 
 ## Agent 与 MCP
 
-`serial-mcp` 暴露 19 个工具：
+`serial-mcp` 暴露 18 个工具：
 
 ```text
 setup_proposal
 devices              model_identity_set   read
-command              command_sequence     signal
+command              signal
 macro_list           macro_save           macro_run
 wait                 search
 monitor_start        monitor_list         monitor_status
@@ -206,7 +208,7 @@ run_end
 
 1. `devices` 检查端口、`model_family` / `model_name`、连接与工作流状态，以及当前有效的 Shell/U-Boot 提示符；
 2. `run_start(port, label)` 获取本次工作流的 `run_handle`；端口空闲时原子开始，当前由人持有时等待 TUI/App 中的明确批准，批准后原子转交并开始；
-3. 使用 `command`，或用 `command_sequence` 完成已知线性依赖；循环、条件和可重复流程使用 `macro_list/save/run`，详见 [Macro Script v1](./docs/MACRO_SCRIPT_V1.md)；
+3. 查看 Run 返回的共享宏索引，后续步骤已知时用 `command(steps)` 批量执行，根据回显决定下一步时单步调用；循环、条件和可重复流程使用 `macro_list/save/run`，详见 [Macro Script v1](./docs/MACRO_SCRIPT_V1.md)；
 4. 用 `read`、`wait`、`search` 或 Monitor 补充证据；
 5. 在 Agent 最终回复前调用 `run_end`；正常完成使用默认 `outcome=completed`，异常终止使用 `outcome=aborted`。
 
@@ -256,7 +258,7 @@ seriald ── durable journal
 
 - [架构与交互设计](./DOCUMENTATION.md)：产品边界、配置模型、Control/Run、历史投影和启动所有权；
 - [protocol v9](./docs/PROTOCOL.md)：HTTP v1、WebSocket v9、Timeline、Monitor 与 MCP transport 线协议；
-- [MCP 工具契约](./docs/MCP_TOOLS.md)：19 个工具的输入、结果和 Agent 工作流；
+- [MCP 工具契约](./docs/MCP_TOOLS.md)：18 个工具的输入、结果和 Agent 工作流；
 - [Macro Script v1](./docs/MACRO_SCRIPT_V1.md)：宏语言、参数、共享和执行边界；
 - [输入与搜索操作](./docs/INPUT_AND_SEARCH.md)：补全、焦点、同页配置、全会话搜索与 TUI 宏页面；
 - [Adapter 配置](./adapters/README.md)：stdio/Streamable HTTP host 接入；

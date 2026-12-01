@@ -929,6 +929,14 @@ pub enum ControlMode {
     Takeover,
 }
 
+/// The Agent Run and control lease shown to the Human before confirmation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunTakeoverTarget {
+    pub run_id: Uuid,
+    pub control_id: Uuid,
+    pub fence: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cursor {
     pub epoch: Uuid,
@@ -970,6 +978,13 @@ pub enum ClientMessage {
         request_id: Uuid,
         port: String,
         mode: ControlMode,
+        ttl_ms: u64,
+    },
+    /// Take over only the active Agent Run confirmed in the Human console.
+    TakeoverRun {
+        request_id: Uuid,
+        port: String,
+        expected: RunTakeoverTarget,
         ttl_ms: u64,
     },
     /// Atomically acquire Agent control and create a Run when idle, or create
@@ -1200,6 +1215,7 @@ impl ClientMessage {
             | Self::Attach { request_id, .. }
             | Self::Detach { request_id, .. }
             | Self::AcquireControl { request_id, .. }
+            | Self::TakeoverRun { request_id, .. }
             | Self::RequestRunStart { request_id, .. }
             | Self::DecideRunStart { request_id, .. }
             | Self::CancelRunStart { request_id, .. }
@@ -1450,6 +1466,8 @@ pub struct StatusResponse {
     /// the port actor.
     #[serde(default, skip_serializing_if = "is_false")]
     pub sequence_write_precondition_supported: bool,
+    #[serde(default)]
+    pub guarded_run_takeover_supported: bool,
     /// True when `sequence_precondition` is enforced atomically for every
     /// Agent physical action: ordinary Write, BREAK, and Trigger start.
     #[serde(default, skip_serializing_if = "is_false")]

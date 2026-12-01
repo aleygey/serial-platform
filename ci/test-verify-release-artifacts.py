@@ -37,7 +37,7 @@ class ReleaseArtifactsTest(unittest.TestCase):
                 files["Serial Platform.app/Contents/Info.plist"] = b"plist fixture"
                 for binary in ("serial", "seriald", "serial-mcp"):
                     files[f"Serial Platform.app/Contents/Resources/bin/{binary}"] = b"sidecar fixture"
-            metadata = {"version": VERSION, "git_commit": COMMIT, "cargo_profile": "release", "rust_target": target, "mcp_tool_count": 19}
+            metadata = {"version": VERSION, "git_commit": COMMIT, "cargo_profile": "release", "rust_target": target, "mcp_tool_count": 18}
             files["BUILD-INFO.json"] = json.dumps(metadata).encode()
             if edit:
                 edit(platform, files)

@@ -8,7 +8,7 @@ const { tmpdir } = require('node:os')
 app.setPath('userData', mkdtempSync(join(tmpdir(), 'serial-desktop-ui-qa-')))
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let window
-const js = (code) => window.webContents.executeJavaScript(code)
+const js = (code) => window.webContents.executeJavaScript(code).catch(error => { throw new Error('Renderer check failed: ' + code.slice(0, 550), { cause: error }) })
 async function until(code) {
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await js(code)) return
@@ -26,10 +26,10 @@ async function key(keyCode, modifiers = []) {
 }
 
 async function clickAt(selector, target = window) {
-  const point = await target.webContents.executeJavaScript(`(() => {const el=document.querySelector(${JSON.stringify(selector)}); const r=el.getBoundingClientRect();
+  const point = await target.webContents.executeJavaScript(`(() => {const el=document.querySelector(${JSON.stringify(selector)}); el?.scrollIntoView({block:'nearest',inline:'nearest'}); const r=el.getBoundingClientRect();
     const x=Math.round(r.left+r.width/2), y=Math.round(r.top+r.height/2);
     if (!el.contains(document.elementFromPoint(x,y))) throw Error('Pointer cannot reach '+el.outerHTML);
-    return {x,y}})()`)
+    return {x,y}})()`).catch(error => { throw new Error('Pointer check failed for ' + selector, {cause:error}) })
   const input = target.webContents.debugger
   if (!input.isAttached()) input.attach()
   await input.sendCommand('Input.dispatchMouseEvent', {type:'mouseMoved', ...point})
@@ -159,6 +159,7 @@ async function checkNativeTitleBar() {
   installWindowControls(probe)
   const fullScreen = () => probe.isFullScreen() || (process.platform === 'darwin' && probe.isSimpleFullScreen())
   probe.webContents.ipc.handle('serial:bootstrap', () => ({ ...state, availablePorts: [], configuredPorts: [], events: {} }))
+  probe.webContents.ipc.handle('serial:run-idle-policy', () => ({ seconds: 1800, overridden: false }))
   const inspect = code => probe.webContents.executeJavaScript(code)
   async function waitFor(label, predicate) {
     for (let count = 0; count < 100; count++) { if (await predicate()) return; await pause(50) }
@@ -369,7 +370,7 @@ app.whenReady().then(async () => {
   assert.equal(await js(`document.querySelector('[data-port="COM7"] .history-toggle').getAttribute('aria-expanded')`), 'false')
   await js(`document.querySelector('[data-port="COM7"] .history-toggle').click()`)
   await until(`!!document.querySelector('[data-port="COM7"] .agent-scroll .command-ink[data-tone="done"]')`)
-  assert.equal(await js(`document.querySelectorAll('.agent-pane .command-position, .agent-pane .outline-label svg, .agent-pane [data-id="human"]').length`), 0)
+  assert.equal(await js(`document.querySelectorAll('.agent-pane .command-position, .agent-pane .run-trigger .outline-label svg, .agent-pane [data-id="human"]').length`), 0)
   assert.equal(await js(`document.querySelector('.run-lifecycle span').textContent`), 'Run 已启动')
   await js(`document.querySelector('[aria-label="关闭 COM7 分栏"]').click()`)
   await until(`document.querySelectorAll('.port-console').length === 1`)
@@ -416,7 +417,12 @@ app.whenReady().then(async () => {
   })()`)
   await js(`document.querySelector('.settings-sections [data-id="application"]').click()`)
   await until(`document.querySelector('.app-settings .more-trigger')?.getAttribute('aria-expanded') === 'false'`)
-  assert.deepEqual(await js(`[...document.querySelectorAll('.app-settings legend')].map(el => el.textContent)`), ['外观', '字号', '后端连接'])
+  assert.deepEqual(await js(`[...document.querySelectorAll('.app-settings legend')].map(el => el.textContent)`), ['外观', '字号', '后端连接', '本机 Agent Run'])
+  await until(`document.querySelector('.idle-policy input')?.value === '1800'`)
+  await js(`{ const input=document.querySelector('.idle-policy input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'2100'); input.dispatchEvent(new Event('input',{bubbles:true})) }`)
+  await clickAt('.idle-policy button')
+  await until(`document.querySelector('.idle-policy [role="status"]').textContent === '已保存'`)
+  assert.equal(await js(`(async () => (await window.serial.runIdlePolicy()).seconds)()`), 2100)
   await js(`document.querySelector('.app-settings .more-trigger').click()`)
   await until(`!!document.querySelector('.app-settings [aria-label="自动启动本地后端"]')`)
   await js(`document.querySelector('.app-settings .more-trigger').click()`)
@@ -560,11 +566,11 @@ app.whenReady().then(async () => {
     'Agent 正在读取传感器标识', 'Agent 正在采样温湿度', '采样温湿度已完成', 'Agent 正在确认传感器状态', '读取传感器状态已完成'])
   assert.equal(trace.owners['Agent 正在读取传感器状态'], 'thinking')
   assert.equal(trace.owners['读取传感器状态已完成'], 'idle')
-  assert.deepEqual(trace.commands, ['version', 'bus status', 'sensor id', 'sensor read'])
+  assert.deepEqual(trace.commands, [])
   assert.equal(await js("document.querySelector('.macro-summary strong').textContent"), '采样温湿度')
   assert.ok(trace.samples > 20)
   assert.equal(trace.reversed, undefined, JSON.stringify(trace.reversed))
-  assert.equal(trace.folded, false)
+  assert.equal(trace.folded, true)
   await until(`!!document.querySelector('.run-outline .rail-node[data-tone="done"][data-reached="true"]')`)
   assert.equal(await js(`document.querySelector('.history-toggle').getAttribute('aria-expanded')`), 'true')
   assert.equal(await js(`(() => {
@@ -572,12 +578,15 @@ app.whenReady().then(async () => {
     const view = document.querySelector('.agent-scroll').getBoundingClientRect()
     return end.top >= view.top - 1 && end.bottom <= view.bottom + 1
   })()`), true)
-  await js(`document.querySelector('.action-trigger').click()`)
+  assert.deepEqual(await js(`[...document.querySelectorAll('.action-trigger')].map(b => b.getAttribute('aria-expanded'))`), ['false', 'false', 'false'])
+  await clickAt('.action-trigger')
+  await until(`document.querySelector('.action-trigger').getAttribute('aria-expanded') === 'true' && !!document.querySelector('.command-step:not([inert] *)')`)
+  assert.ok(await js(`document.querySelector('.command-step:not([inert] *)').textContent.includes('version')`))
   await js(`[...document.querySelectorAll('.window-bar button')].find(b => b.textContent === '配置').click()`)
   await until(`!!document.querySelector('.settings-page')`)
   await js(`[...document.querySelectorAll('.window-bar button')].find(b => b.textContent === '控制台').click()`)
   await until(`document.querySelectorAll('.action-trigger').length === 3`)
-  assert.deepEqual(await js(`[...document.querySelectorAll('.action-trigger')].map(b => b.getAttribute('aria-expanded'))`), ['false', 'true', 'true'])
+  assert.deepEqual(await js(`[...document.querySelectorAll('.action-trigger')].map(b => b.getAttribute('aria-expanded'))`), ['true', 'false', 'false'])
   // Remount after the live buffer has moved past the Run. The same open
   // branches and named result must also work with events read from disk.
   await js(`(async () => {
@@ -597,7 +606,7 @@ app.whenReady().then(async () => {
   await js(`[...document.querySelectorAll('.window-bar button')].find(b => b.textContent === '控制台').click()`)
   await until(`document.querySelector('.history-toggle').textContent === '读取传感器状态已完成' && document.querySelectorAll('.action-trigger').length === 3`)
   assert.equal(await js('window.archiveReads'), 1)
-  assert.deepEqual(await js(`[...document.querySelectorAll('.action-trigger')].map(b => b.getAttribute('aria-expanded'))`), ['false', 'true', 'true'])
+  assert.deepEqual(await js(`[...document.querySelectorAll('.action-trigger')].map(b => b.getAttribute('aria-expanded'))`), ['true', 'false', 'false'])
   assert.equal(await js("document.querySelector('.macro-summary strong').textContent"), '采样温湿度')
   // Use a full scrollback so a lost follow intent cannot hide behind a short document.
   const firstLine = await js(`window.appendCom7 = async count => {
@@ -732,6 +741,21 @@ app.whenReady().then(async () => {
   await until(`document.querySelector('.terminal-output').textContent === 'ready\\nErasing at 0x64 -- 100% complete.\\ndone\\n'`)
   await checkTcpConfiguration()
   await checkNativeTitleBar()
+  await window.loadFile(join(__dirname, '../out/renderer/index.html'), { query: { qa: '1', theme: 'dark' } })
+  await until(`!!document.querySelector('[data-port="COM6"]')`)
+  await dragFromRail('COM7')
+  const control = '[data-port="COM7"] .port-control'
+  await until(`document.querySelector('${control}')?.textContent === '人工接管'`)
+  await clickAt(control)
+  await until(`!!document.querySelector('.takeover-dialog[open]')`)
+  await key('Escape')
+  await until(`!document.querySelector('.takeover-dialog')`)
+  await clickAt(control)
+  await clickAt('.takeover-dialog .is-primary')
+  await until(`document.querySelector('${control}')?.textContent === '释放控制'`)
+  await clickAt(control)
+  await until(`document.querySelector('${control}')?.textContent === '获取控制'`)
+  assert.equal(await js(`(async () => (await window.serial.bootstrap()).configuredPorts.find(p => p.config.port === 'COM7').session_state)()`), 'online')
   process.stdout.write('PASS: TCP configuration, model selection, in-app updates, native window controls, title-bar drag region, application preferences, docking, terminal following and external Agent history\n')
   app.exit(0)
 }).catch((error) => { process.stderr.write(`${error.stack}\n`); app.exit(1) })

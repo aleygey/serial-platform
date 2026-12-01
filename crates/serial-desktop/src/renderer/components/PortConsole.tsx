@@ -8,6 +8,7 @@ import { lastRunOutcome, portActivity } from '../lib/console-workspace'
 import { PortInput } from '../lib/port-input'
 import { ModelIdentityPicker } from './SerialFields'
 import { CommandBar } from './CommandBar'
+import { ManualControl } from './ManualControl'
 import { AgentDock } from './AgentDock'
 import { AgentHistory, macroExecutionLabel, type AgentHistoryView } from './AgentHistory'
 import { InputDiagnostics } from '../lib/input-diagnostics'
@@ -266,6 +267,8 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
       <AgentDock port={selectedPort} activity={activity} orbColor={activity.agentOwned ? colors.accent : colors.output} command={currentCommand}
         outcome={outcome ?? (macroState && { ...macroState, label: currentStep!.description + macroState.label })}
 
+        controls={<ManualControl key={selectedPort} port={selectedPort} activity={activity} lease={configuredPort?.control}
+          onError={error => setToast({ kind: 'error', message: message(error) })} />}
         action={currentStep?.description}
         toggleRef={historyToggle} expanded={historyOpen} historyId={historyId} onToggleHistory={() => { setAnimateDrawer(true); setHistoryOpen(!historyOpen) }}
         paused={paused} onToggleMotion={() => setPaused(!paused)} />

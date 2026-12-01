@@ -1032,7 +1032,7 @@ impl SessionState {
             );
         }
         let Some(lease) = self.leases.get(port).cloned() else {
-            self.disconnect();
+            self.forget_port(port);
             bail!(
                 "serial-mcp lost the control lease for Run {expected_run_id}; start a new Run \
              before writing"
@@ -1058,7 +1058,7 @@ impl SessionState {
                 )
             }
             Err(error) if is_control_loss_rejection(&error) => {
-                self.disconnect();
+                self.forget_port(port);
                 bail!(
                     "human_takeover_or_control_revoked: serial control for Run \
                  {expected_run_id} was revoked before renewal completed; \
@@ -1095,7 +1095,7 @@ impl SessionState {
         let request_id = Uuid::new_v4();
         let request = ClientMessage::SendBreak {
             request_id,
-            port,
+            port: port.clone(),
             control_id: lease.id,
             fence: lease.fence,
             duration_ms,
@@ -1121,7 +1121,7 @@ impl SessionState {
                 physical_write_outcome_uncertain("Break", request_id, operation_id, error),
             ),
             Err(error) if is_expected_run_rejection(&error) => {
-                self.disconnect();
+                self.forget_port(&port);
                 bail!(
                     "seriald rejected Break request {request_id} (operation {operation_id}) \
                  because the expected Run boundary is no longer valid. Start a new Run \
@@ -1129,7 +1129,7 @@ impl SessionState {
                 )
             }
             Err(error) if is_control_loss_rejection(&error) => {
-                self.disconnect();
+                self.forget_port(&port);
                 bail!(
                     "human_takeover_or_control_revoked: serial control for Run \
                  {expected_run_id} was revoked before Break {request_id} reached the port; \
@@ -1167,7 +1167,7 @@ impl SessionState {
         let request_id = Uuid::new_v4();
         let request = ClientMessage::Write {
             request_id,
-            port,
+            port: port.clone(),
             control_id: lease.id,
             fence: lease.fence,
             data,
@@ -1208,7 +1208,7 @@ impl SessionState {
                 physical_write_outcome_uncertain("write", request_id, operation_id, error),
             ),
             Err(error) if is_expected_run_rejection(&error) => {
-                self.disconnect();
+                self.forget_port(&port);
                 bail!(
                     "seriald rejected write request {request_id} (operation {operation_id}) \
                  because the expected Run boundary is no longer valid; no bytes reached the \
@@ -1216,7 +1216,7 @@ impl SessionState {
                 )
             }
             Err(error) if is_control_loss_rejection(&error) => {
-                self.disconnect();
+                self.forget_port(&port);
                 bail!(
                     "human_takeover_or_control_revoked: serial control for Run \
                  {expected_run_id} was revoked before write {request_id} reached the port; \
@@ -1294,12 +1294,8 @@ impl SessionState {
             expiry_grace,
             caller,
         } = policy;
-        if let Some(run) = self.owned_runs.get(&port) {
-            bail!(
-                "serial-mcp already owns active Run {} on port {port:?}",
-                run.id
-            );
-        }
+        // seriald checks the active Run atomically. A cached handle may already
+        // have been revoked by a Human on this port since the last renewal.
         let run_handle = loop {
             let candidate = new_run_handle()?;
             if self
@@ -1462,6 +1458,12 @@ impl SessionState {
                      cancel any pending approval; no Run was accepted and no bytes were written"
                     )
                 }
+                Err(error)
+                    if pending_approval.is_none()
+                        && error.downcast_ref::<DaemonRequestError>().is_some() =>
+                {
+                    return Err(error);
+                }
                 Err(error) => {
                     // Disconnect is the authoritative cancellation boundary for
                     // this Agent's pending request if polling itself fails.
@@ -1575,6 +1577,12 @@ impl SessionState {
                 Ok(run)
             }
             Ok(other) => bail!("unexpected end-run result: {other:?}"),
+            Err(error)
+                if is_control_loss_rejection(&error) || is_expected_run_rejection(&error) =>
+            {
+                self.forget_port(&port);
+                Err(error)
+            }
             Err(error) => {
                 self.disconnect();
                 Err(error)
@@ -1628,6 +1636,11 @@ impl SessionState {
                 )
             }
         }
+    }
+
+    fn forget_port(&mut self, port: &str) {
+        self.owned_runs.remove(port);
+        self.leases.remove(port);
     }
 
     async fn best_effort_release(&mut self, port: &str) {
@@ -1699,6 +1712,7 @@ impl SessionState {
                 Ok(CommandResult::ControlRenewed { lease }) => {
                     self.leases.insert(port, lease);
                 }
+                Err(error) if is_control_loss_rejection(&error) => self.forget_port(&port),
                 Ok(_) | Err(_) => {
                     eprintln!(
                         "serial-mcp: control renewal failed; the active Run may have been aborted"
@@ -2209,6 +2223,62 @@ mod tests {
         ));
         assert_eq!(state.leases[&port], lease);
         assert_eq!(state.owned_runs[&port].id, run.id);
+    }
+
+    #[tokio::test]
+    async fn revoked_port_does_not_disconnect_another_owned_run() {
+        let (mut state, mut server) = run_start_test_state().await;
+        let actor = state.actor.clone().unwrap();
+        for port in ["COM1", "COM2"] {
+            state.leases.insert(port.into(), test_lease(actor.clone()));
+            state.owned_runs.insert(
+                port.into(),
+                OwnedRun::new_with_handle(
+                    Uuid::new_v4(),
+                    Uuid::new_v4(),
+                    new_run_handle().unwrap(),
+                    Instant::now(),
+                ),
+            );
+        }
+        let other_lease = state.leases["COM2"].clone();
+        let responses = async {
+            for _ in 0..2 {
+                let ClientMessage::RenewControl {
+                    port, request_id, ..
+                } = receive_test_request(&mut server).await
+                else {
+                    panic!("expected renewal")
+                };
+                if port == "COM1" {
+                    send_test_error(
+                        &mut server,
+                        request_id,
+                        ErrorCode::StaleFence,
+                        "Human takeover",
+                        false,
+                    )
+                    .await;
+                } else {
+                    send_test_result(
+                        &mut server,
+                        request_id,
+                        CommandResult::ControlRenewed {
+                            lease: other_lease.clone(),
+                        },
+                    )
+                    .await;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(state.renew_all(), responses);
+        })
+        .await
+        .unwrap();
+        assert!(state.socket.is_some());
+        assert!(!state.owned_runs.contains_key("COM1") && !state.leases.contains_key("COM1"));
+        assert!(state.owned_runs.contains_key("COM2") && state.leases.contains_key("COM2"));
     }
 
     #[tokio::test]

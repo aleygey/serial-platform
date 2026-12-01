@@ -205,7 +205,7 @@ jobs:
             "./${binary}.exe" --version | grep -F "$RELEASE_VERSION"
           done
           ./serial.exe --help >/dev/null
-          ./serial-mcp.exe --dump-tools | jq -e 'length == 19 and any(.[]; .name == "setup_proposal")' >/dev/null
+          ./serial-mcp.exe --dump-tools | jq -e 'length == 18 and any(.[]; .name == "command" and .inputSchema.properties.steps) and all(.[]; .name != "command_sequence")' >/dev/null
           cmp 'Serial Platform.exe' "../../artifacts/${package}.exe"
       - name: Launch the standalone desktop and its bundled daemon on Windows
         shell: pwsh

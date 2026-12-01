@@ -12,7 +12,7 @@ Serial Platform 是一个基于人/Agent 协同交互的通用串口平台。
 4. 端口和机型配置足够直观，首次使用可以快速完成；
 5. 通用平台只提供串口原语，不把厂商流程和 Shell 假设写进核心。
 
-当前产品结构围绕这五点收敛。公开设备位只有 OS 串口名 `port`；Transport Profile 描述主机 UART，Model Profile 只描述可复用的串口交互行为，独立 Model Family 目录描述“一级机型系列 → 二级具体机型”身份；TUI、Electron 与 19 个 MCP 工具共享 `seriald` 时间线。
+当前产品结构围绕这五点收敛。公开设备位只有 OS 串口名 `port`；Transport Profile 描述主机 UART，Model Profile 只描述可复用的串口交互行为，独立 Model Family 目录描述“一级机型系列 → 二级具体机型”身份；TUI、Electron 与 18 个 MCP 工具共享 `seriald` 时间线。
 
 ## 当前能力
 
@@ -42,7 +42,7 @@ Serial Platform 是一个基于人/Agent 协同交互的通用串口平台。
 - RX-only 主终端；关闭再打开后从当前周期 journal 恢复并接回实时流。
 - 顶部使用串口名，输出标题使用原样机型名。
 - 任务与命令记录从旧到新，使用 Run → action description → 具体命令的三层树；sequence 在第三层按顺序展开所有 step；方向键在各层选择、进入和返回。
-- 普通 `command` 定位完整 RX 捕获；`command_sequence` 展开后逐 step 选择、跳转并高亮。
+- 普通 `command` 定位完整 RX 捕获；`command(steps)` 展开后逐 step 选择、跳转并高亮。
 - Monitor action 展开 matcher 和 incident，按 `serial_range` 跳转串口证据；旧后端周期或本地窗口已淘汰时从 journal 回取完整连续范围后再高亮。
 - 滚轮/PgUp/PgDn 浏览 Agent 历史，前缀组合滚动串口输出。
 - 双击词语与拖选的可见高亮和复制。
@@ -66,11 +66,11 @@ Serial Platform 是一个基于人/Agent 协同交互的通用串口平台。
 ### serial-mcp
 
 - stdio 与 sessionless Streamable HTTP 两种 transport；HTTP 继承活动 `seriald` 的精确 loopback 或单播 IP，并拒绝通配、广播和组播监听。
-- 19 个工具覆盖设备发现、已配置机型身份绑定、Run、命令、信号、Macro、查询和 Monitor；不再公开容易误操作且可由 `command` 覆盖的 `input`。
+- 18 个工具覆盖设备发现、已配置机型身份绑定、Run、命令、信号、Macro、查询和 Monitor；不再公开容易误操作且可由 `command` 覆盖的 `input`。
 - `devices` 是唯一发现工具，只提供串口、两级机型身份、Agent 所需状态和有效 Shell/U-Boot 提示符；不向 Agent 暴露 Profile 名、UART、EOL/echo 或写入节奏。
 - 机型身份工具只绑定/解绑人工预先配置的 family/name；Profile 和两级机型目录继续由 TUI、Electron 或 HTTP 管理。
 - `run_handle` 收敛 Run-scoped 参数；Agent 用 `run_end(outcome=completed|aborted)` 统一表达正常完成或经权威确认的异常终止，并收口 Control。
-- `command_sequence` 一次完成 1–8 步依赖交互；每个非最终步骤必须等到明确 RX 边界。
+- `command(steps)` 一次完成 1–8 步依赖交互；每个非最终步骤必须等到明确 RX 边界。
 - 每条命令完成后持久化权威 capture 区间和完成方式，供人类界面精确定位输出；旧记录才使用受代际与下一 TX 边界约束的 matcher 推断。
 - process-local live cursor、bounded capture、明确 truncation/gap/interference。
 - Agent 写入前的串口上下文保护；人工 Enter 在 Agent Run 中立即发送并建立门禁，下一次 Agent 物理写 fail-before-write，返回 `user_command_used`、`no_bytes_written` 和紧凑上下文；只有覆盖该人工 TX 的实时 `read` 建立确认边界，`wait`/archive 不清门禁。

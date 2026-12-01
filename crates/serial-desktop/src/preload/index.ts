@@ -28,6 +28,8 @@ const bridge: DesktopBridge = {
   saveMacro: (definition) => ipcRenderer.invoke('serial:macro-save', definition),
   runMacro: (port, spec) => ipcRenderer.invoke('serial:macro-run', port, spec),
   cancelMacro: (port, executionId) => ipcRenderer.invoke('serial:macro-cancel', port, executionId),
+  runIdlePolicy: (seconds) => ipcRenderer.invoke('serial:run-idle-policy', seconds),
+  changeControl: (port, action) => ipcRenderer.invoke('serial:change-control', port, action),
   decideRunStart: (port, approvalId, decision) =>
     ipcRenderer.invoke('serial:decide-run-start', port, approvalId, decision),
   setPortOpen: (port, open) => ipcRenderer.invoke('serial:set-port-open', port, open),

@@ -515,6 +515,7 @@ async fn status(State(state): State<AppState>) -> Result<Json<StatusResponse>, A
         protocol_version: PROTOCOL_VERSION,
         config_revision: config.config_revision,
         sequence_write_precondition_supported: true,
+        guarded_run_takeover_supported: true,
         serial_context_precondition_supported: true,
         ports: state.inner.registry.snapshots().await,
     }))
@@ -1379,7 +1380,20 @@ async fn dispatch_slot_command(
         }
         ClientMessage::AcquireControl { mode, ttl_ms, .. } => {
             handle
-                .acquire_control(request_id, actor, mode, ttl_ms)
+                .acquire_control(request_id, actor, mode, ttl_ms, None)
+                .await?
+        }
+        ClientMessage::TakeoverRun {
+            expected, ttl_ms, ..
+        } => {
+            handle
+                .acquire_control(
+                    request_id,
+                    actor,
+                    serial_protocol::ControlMode::Takeover,
+                    ttl_ms,
+                    Some(expected),
+                )
                 .await?
         }
         ClientMessage::RequestRunStart {
@@ -1712,6 +1726,7 @@ fn spawn_live_forwarder(
 fn command_slot(message: &ClientMessage) -> Option<&str> {
     match message {
         ClientMessage::AcquireControl { port, .. }
+        | ClientMessage::TakeoverRun { port, .. }
         | ClientMessage::RequestRunStart { port, .. }
         | ClientMessage::DecideRunStart { port, .. }
         | ClientMessage::CancelRunStart { port, .. }

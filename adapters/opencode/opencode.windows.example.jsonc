@@ -20,7 +20,6 @@
     "serial_monitor_start": "ask",
     "serial_monitor_stop": "ask",
     "serial_command": "ask",
-    "serial_command_sequence": "ask",
     "serial_signal": "ask",
     "serial_trigger": "ask",
     "serial_run_start": "ask",

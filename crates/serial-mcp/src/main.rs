@@ -17,6 +17,12 @@ struct Args {
     /// Print the complete MCP tool definitions as JSON without connecting.
     #[arg(long)]
     dump_tools: bool,
+    /// Read the local Run idle policy as JSON without starting the MCP server.
+    #[arg(long, conflicts_with = "set_idle_timeout")]
+    print_idle_timeout: bool,
+    /// Save the shared Run idle policy in seconds without connecting to a device.
+    #[arg(long, value_name = "SECONDS")]
+    set_idle_timeout: Option<u64>,
     /// serialctl-compatible TOML config path.
     #[arg(long, env = "SERIALCTL_CONFIG")]
     config: Option<PathBuf>,
@@ -65,6 +71,20 @@ async fn run() -> Result<()> {
         bail!("actor label must contain 1-128 non-control UTF-8 bytes");
     }
     let resolved = config::resolve(args.config, args.endpoint, args.orphan_run_timeout_seconds)?;
+    if args.print_idle_timeout || args.set_idle_timeout.is_some() {
+        let mut seconds = resolved
+            .orphan_run_timeout
+            .map_or(0, |timeout| timeout.as_secs());
+        if let Some(value) = args.set_idle_timeout {
+            config::save_orphan_timeout(&resolved, value)?;
+            seconds = value;
+        }
+        println!(
+            "{}",
+            serde_json::json!({"seconds":seconds,"overridden":resolved.orphan_run_timeout_overridden})
+        );
+        return Ok(());
+    }
     if resolved.orphan_run_timeout.is_none() {
         eprintln!(
             "serial-mcp: warning: orphan Run timeout is unlimited; every workflow must call \

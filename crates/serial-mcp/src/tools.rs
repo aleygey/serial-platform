@@ -211,8 +211,12 @@ impl AgentTools {
             }
             "model_identity_set" => self.model_identity_set(parse(arguments)?).await,
             "read" => self.read(parse(arguments)?).await,
+            "command" if arguments.get("steps").is_some() => {
+                self.command_sequence(parse(arguments)?, true).await
+            }
             "command" => self.command(parse(arguments)?).await,
-            "command_sequence" => self.command_sequence(parse(arguments)?).await,
+            // Clients with a cached tool list can finish their current Run.
+            "command_sequence" => self.command_sequence(parse(arguments)?, false).await,
             "signal" => self.signal(parse(arguments)?).await,
             "macro_list" => self.macro_list(parse(arguments)?).await,
             "macro_save" => self.macro_save(parse(arguments)?).await,
@@ -477,7 +481,7 @@ impl AgentTools {
             "daemon_epoch": status.daemon_epoch,
             "ports": ports,
             "macro_catalog": self.macro_context().await,
-            "selection_note": "Choose a port explicitly and confirm model_family and model_name match the physically connected device before writing. If they do not match, call model_identity_set with the exact existing family/name; if that identity is not in the human-managed catalog, ask the user to create it in the TUI/App first. command, command_sequence, and wait automatically use command_prompts; pass expect or regex to override prompt matching for a call. A Run scopes evidence; it does not reset the device."
+            "selection_note": "Choose a port explicitly and confirm model_family and model_name match the physically connected device before writing. If they do not match, call model_identity_set with the exact existing family/name; if that identity is not in the human-managed catalog, ask the user to create it in the TUI/App first. command and wait automatically use command_prompts; pass expect or regex to override prompt matching for a call. A Run scopes evidence; it does not reset the device."
         }))
     }
 
@@ -1207,14 +1211,18 @@ impl AgentTools {
         Ok(output)
     }
 
-    async fn command_sequence(&self, args: CommandSequenceArgs) -> Result<Value> {
+    async fn command_sequence(
+        &self,
+        args: CommandSequenceArgs,
+        allow_profile_prompts: bool,
+    ) -> Result<Value> {
         let CommandSequenceArgs {
             run_handle,
             description,
             steps,
         } = args;
         validate_command_description(&description)?;
-        validate_command_sequence_shape(&steps)?;
+        validate_command_sequence_shape(&steps, allow_profile_prompts)?;
 
         // One Run pin and one process-local Slot write lock cover the entire
         // dependent interaction. No other call through this MCP can insert a
@@ -1776,7 +1784,8 @@ impl AgentTools {
         Ok(json!({
             "run_handle": started.run_handle,
             "run_id": run.id,
-            "cursor": {"epoch": slot.daemon_epoch, "after_seq": run.start_seq}
+            "cursor": {"epoch": slot.daemon_epoch, "after_seq": run.start_seq},
+            "macro_catalog": self.run_macro_index().await
         }))
     }
 
@@ -2309,7 +2318,10 @@ fn validate_command_description(description: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_command_sequence_shape(steps: &[CommandSequenceStepArgs]) -> Result<()> {
+fn validate_command_sequence_shape(
+    steps: &[CommandSequenceStepArgs],
+    allow_profile_prompts: bool,
+) -> Result<()> {
     if steps.is_empty() || steps.len() > MAX_COMMAND_SEQUENCE_STEPS {
         bail!("steps must contain between 1 and {MAX_COMMAND_SEQUENCE_STEPS} commands");
     }
@@ -2325,7 +2337,7 @@ fn validate_command_sequence_shape(steps: &[CommandSequenceStepArgs]) -> Result<
             (Some(_), Some(_)) => {
                 bail!("steps[{index}].expect and steps[{index}].regex are alternatives; choose one")
             }
-            (None, None) if index + 1 < steps.len() => {
+            (None, None) if !allow_profile_prompts && index + 1 < steps.len() => {
                 bail!("steps[{index}] is not final and must provide exactly one of expect or regex")
             }
             (Some(expect), None) => {
@@ -2396,7 +2408,7 @@ fn prepare_command_sequence_steps(
     steps: Vec<CommandSequenceStepArgs>,
     slot: &SlotSnapshot,
 ) -> Result<Vec<PreparedCommandStep>> {
-    validate_command_sequence_shape(&steps)?;
+    let step_count = steps.len();
     let mut total_write_bytes = 0usize;
     let mut prepared = Vec::with_capacity(steps.len());
     for (index, step) in steps.into_iter().enumerate() {
@@ -2410,6 +2422,11 @@ fn prepare_command_sequence_steps(
             slot,
         )
         .with_context(|| format!("steps[{index}] is invalid"))?;
+        if index + 1 < step_count && command.complete_on_quiet {
+            bail!(
+                "steps[{index}] needs expect, regex, or a configured device prompt before the next write"
+            );
+        }
         total_write_bytes = total_write_bytes
             .checked_add(command.bytes.len())
             .context("command_sequence write byte total overflowed")?;
@@ -2476,12 +2493,12 @@ fn command_sequence_stop(
     if requires_next_step
         && !matches!(
             executed.completion,
-            Completion::Pattern(_) | Completion::Regex(_)
+            Completion::Pattern(_) | Completion::Regex(_) | Completion::Prompt(_)
         )
     {
         return stop(
             "boundary_not_matched",
-            "the explicit intermediate expect/regex boundary was not matched",
+            "the intermediate completion boundary was not matched",
         );
     }
     None
@@ -3137,6 +3154,26 @@ pub(crate) mod completion_tests {
     }
 
     #[test]
+    fn batch_uses_profile_prompts_but_never_quiet_before_another_write() {
+        let steps = || {
+            serde_json::from_value::<Vec<CommandSequenceStepArgs>>(json!([
+                {"command":"version","description":"read version"},
+                {"command":"status","description":"read status"}
+            ]))
+            .unwrap()
+        };
+        assert!(validate_command_sequence_shape(&steps(), true).is_ok());
+        assert!(validate_command_sequence_shape(&steps(), false).is_err());
+        let prepared =
+            prepare_command_sequence_steps(steps(), &slot(Some("bench> "), None)).unwrap();
+        assert!(!prepared[0].complete_on_quiet);
+        assert!(
+            matches!(&prepared[0].patterns[0], CompletionPattern::Prompt(prompt) if prompt == "bench> ")
+        );
+        assert!(prepare_command_sequence_steps(steps(), &slot(None, None)).is_err());
+    }
+
+    #[test]
     fn profile_prompt_matchers_preserve_kind_and_value() {
         let (_, _, mode, matchers) =
             requested_completion(None, None, &slot(Some("root# "), Some("U-Boot> ")), true)
@@ -3422,6 +3459,32 @@ pub(crate) mod completion_tests {
         let stop = command_sequence_stop(&executed, true)
             .expect("an ambiguous intermediate echo must stop the sequence");
         assert_eq!(stop.code, "echo_uncertain");
+    }
+
+    #[test]
+    fn only_a_matched_boundary_advances_a_batch() {
+        let mut step = ExecutedCommandStep {
+            output: Value::Null,
+            completion: Completion::Prompt("bench> ".into()),
+            cursor: Cursor {
+                epoch: Uuid::new_v4(),
+                after_seq: 3,
+            },
+            truncated: false,
+            gap: false,
+            interfered: false,
+            echo_missing: false,
+            echo_ambiguous: false,
+            no_rx: false,
+        };
+        assert!(command_sequence_stop(&step, true).is_none());
+        step.completion = Completion::Quiet;
+        assert_eq!(
+            command_sequence_stop(&step, true).unwrap().code,
+            "boundary_not_matched"
+        );
+        step.completion = Completion::Timeout;
+        assert_eq!(command_sequence_stop(&step, true).unwrap().code, "timeout");
     }
 
     #[test]

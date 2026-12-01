@@ -136,6 +136,7 @@ async fn status(State(data): State<TestDaemon>) -> Json<StatusResponse> {
         protocol_version: PROTOCOL_VERSION,
         config_revision: 1,
         sequence_write_precondition_supported: true,
+        guarded_run_takeover_supported: true,
         serial_context_precondition_supported: true,
         ports: vec![data.slot.clone()],
     })
@@ -311,7 +312,7 @@ async fn call_tool(tools: &AgentTools, name: &str, arguments: Value) -> Value {
 }
 
 #[tokio::test]
-async fn mcp_run_start_keeps_exact_compact_result_and_supports_followup_calls() {
+async fn mcp_run_start_returns_compact_macro_index_and_supports_followup_calls() {
     let (tools, data, server) = fixture(false).await;
     let result = call_tool(
         &tools,
@@ -320,13 +321,20 @@ async fn mcp_run_start_keeps_exact_compact_result_and_supports_followup_calls() 
     )
     .await;
     assert_eq!(result["isError"], false);
-    assert_eq!(data.0.lock().unwrap().macro_requests, 0);
+    assert_eq!(data.0.lock().unwrap().macro_requests, 1);
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.starts_with(r#"{"run_handle":"#));
     assert!(text.len() <= 700);
     let output: Value = serde_json::from_str(text).unwrap();
     assert_eq!(output, result["structuredContent"]);
-    assert_eq!(output.as_object().unwrap().len(), 3);
+    assert_eq!(output["macro_catalog"]["next"], "macro_list");
+    assert_eq!(output["macro_catalog"]["available"], true);
+    assert_eq!(output["macro_catalog"]["macros"][0]["id"], "shared-test");
+    assert!(
+        output["macro_catalog"]["macros"]
+            .as_array()
+            .is_some_and(|entries| entries.iter().all(|entry| entry.get("script").is_none()))
+    );
     let handle = output["run_handle"].as_str().unwrap();
     assert_eq!(handle.len(), 22);
     {
@@ -368,7 +376,7 @@ async fn mcp_run_start_keeps_exact_compact_result_and_supports_followup_calls() 
         "shared-test"
     );
     assert!(macros["content"][0]["text"].as_str().unwrap().len() > 700);
-    assert_eq!(data.0.lock().unwrap().macro_requests, 1);
+    assert_eq!(data.0.lock().unwrap().macro_requests, 2);
     let ended = call_tool(&tools, "run_end", json!({"run_handle": handle})).await;
     assert_eq!(ended["isError"], false, "{ended}");
     assert_eq!(ended["structuredContent"]["run_id"], output["run_id"]);
