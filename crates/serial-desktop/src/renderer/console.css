@@ -143,6 +143,7 @@ button:disabled { cursor: default; }
   container-type: inline-size; background: var(--terminal); overflow: clip;
 }
 .pane-divider { width: 1px; background: var(--console-edge); position: relative; z-index: 3; outline-offset: -1px; }
+.pane-divider-preview { width: 3px; background: var(--accent); pointer-events: none; }
 .pane-divider::after { content: ''; position: absolute; inset: 0 -4px; }
 .pane-divider span { position: absolute; left: 50%; top: 50%; height: 32px; width: 3px; border-radius: 3px; background: var(--accent); opacity: 0; transform: translate(-50%, -50%) scaleY(.45); transition: transform .34s cubic-bezier(.2,1.6,.4,1), opacity .16s; }
 .pane-divider:is(:hover, :focus-visible, [data-separator='active']) span { opacity: 1; transform: translate(-50%, -50%) scaleY(1); }
@@ -490,6 +491,10 @@ button.outline-trigger:hover, .command-step:hover { background: var(--surface-ho
 .catalog-pick .add-profile, .macro-template { border: 1px solid var(--border-strong); background: var(--surface); border-radius: 6px; display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; height: 38px; color: var(--text-2); cursor: pointer; font-size: 0.75rem; }
 .config-form .model-name-editor { padding: 18px 0 0; border: none; border-radius: 0; background: transparent; }
 .model-name-row { grid-template-columns: minmax(0, 1fr) 30px; }
+.profile-bindings { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; margin-top: 10px; color: var(--text-2); font-size: .75rem; }
+.profile-bindings ul { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0; margin: 0; list-style: none; }
+.profile-bindings code, .model-port-bindings { overflow-wrap: anywhere; }
+.model-port-bindings { grid-column: 1 / -1; color: var(--text-2); }
 .config-form .switch-row { margin: 0; padding: 16px 0; }
 .more-fields { border-block: 1px solid var(--border); }
 .config-section .more-fields { margin-top: 18px; border-bottom: 0; }
@@ -600,7 +605,9 @@ button.outline-trigger:hover, .command-step:hover { background: var(--surface-ho
 .console-workspace .workspace-empty { height: 100%; }
 .workspace-empty[data-drop-preview='true'] { background: var(--accent-soft); color: var(--accent); }
 .drag-port-label { position: fixed; z-index: 75; top: 0; left: 0; pointer-events: none; }
-.insertion-gap { position: relative; flex: 0 1 0px; min-width: 0; overflow: hidden; background: var(--accent-soft); }
+.insertion-gap { position: relative; flex: 0 0 0; min-width: 0; pointer-events: none; }
+.insertion-gap[data-drop-preview]::after { content: ''; position: absolute; z-index: 4; inset-block: 0; inset-inline-start: 0; width: 3px; background: var(--accent); }
+.insertion-gap:last-child::after { inset-inline-start: auto; inset-inline-end: 0; }
 .workspace-empty { position: relative; }
 .dock-preview { overflow: hidden; color: var(--text); background: var(--terminal); border: 1px solid var(--border-strong); border-radius: 9px; text-align: start; box-shadow: 0 12px 32px -12px #0c1d2a59; pointer-events: none; }
 .dock-preview.is-floating { width: 178px; height: 86px; }
@@ -612,15 +619,9 @@ button.outline-trigger:hover, .command-step:hover { background: var(--surface-ho
 .dock-preview pre { margin: 0; padding: 13px 14px; color: var(--work-output, var(--text-2)); font: 0.75rem/1.7 var(--mono); overflow: hidden; }
 .dock-preview.is-floating .dock-preview-heading { padding: 7px 10px; }
 .dock-preview.is-floating pre { padding: 5px 10px; font-size: 0.625rem; }
-.pane-deck:is([data-dragging], [data-settling]) .workspace-panels > :is(.insertion-gap, [data-panel]) {
-  transition: flex-grow .32s cubic-bezier(.21,1.17,.42,1);
-}
 .pane-deck[data-dragging] { cursor: grabbing; user-select: none; scroll-snap-type: none; }
 .pane-deck[data-dragging] .port-console { pointer-events: none; }
 @media (max-width:740px) { .device-choice { touch-action: pan-x; } }
-@media (prefers-reduced-motion:reduce) {
-  .pane-deck:is([data-dragging], [data-settling]) .workspace-panels > :is(.insertion-gap, [data-panel]) { transition: none; }
-}
 
 :root[data-palette] {
   --bg: var(--work-rail); --surface: var(--work-rail); --surface-2: var(--work-panel); --terminal: var(--work-terminal);

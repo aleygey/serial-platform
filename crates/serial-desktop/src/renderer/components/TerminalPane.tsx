@@ -260,13 +260,20 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
     // Both arriving lines and the history drawer change the visible tail.
     // Same-line progress updates do not need to read the layout.
     let previousViewport: DOMRectReadOnly | undefined
+    let readingBottom: number | undefined
+    let restoredTop: number | undefined
     const observer = new ResizeObserver(entries => {
       const size = entries.find(entry => entry.target === view)?.contentRect
-      if (scrollMode.current === 'live') pinTail()
-      else if (size && previousViewport && size.width === previousViewport.width && size.height !== previousViewport.height) {
-        // Slide the last visible line with the drawer while reading older output.
-        view.scrollTop += previousViewport.height - size.height
-      }
+      if (scrollMode.current === 'live') {
+        readingBottom = undefined
+        pinTail()
+      } else if (size && previousViewport && size.width === previousViewport.width && size.height !== previousViewport.height) {
+        // Keep one absolute bottom edge through the animation. Adding each
+        // fractional height delta to a rounded scrollTop accumulates drift.
+        if (readingBottom === undefined || view.scrollTop !== restoredTop) readingBottom = view.scrollTop + previousViewport.height
+        view.scrollTop = readingBottom - size.height
+        restoredTop = view.scrollTop
+      } else if (size && size.width !== previousViewport?.width) readingBottom = undefined
       if (size) previousViewport = size
     })
     observer.observe(view)

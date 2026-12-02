@@ -42,7 +42,7 @@ export function stepHistory(
   history: readonly string[],
   direction: 'older' | 'newer'
 ): { buffer: CommandBuffer; cursor?: HistoryCursor } {
-  if (!cursor) {
+  if (!cursor || buffer.value === '') {
     if (direction === 'newer') return { buffer }
     const entries = humanHistoryCandidates(history, '', false, 1000)
     if (!entries.length) return { buffer }

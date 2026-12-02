@@ -157,9 +157,9 @@ export class DesktopCoordinator {
     return this.requireClient().queryHumanHistory(query, contains, limit)
   }
 
-  async agentHistory(port: string) {
+  async agentHistory(port: string, ifNoneMatch?: string) {
     if (this.qaMode) return { server_id: 'qa-server', runs: [], visibility: { revision: 0, hidden: [] }, truncated: false, indexing: false }
-    return this.requireClient().agentHistory(port)
+    return this.requireClient().agentHistory(port, ifNoneMatch)
   }
 
   async clearAgentHistory(port: string, ids?: string[]) {

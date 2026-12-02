@@ -16,6 +16,7 @@ interface Props {
   onSend: (command: string, keyTime?: number) => Promise<HumanCommandSubmission>
   onSignal?: (signal: 'ctrl_c' | 'ctrl_d') => Promise<HumanCommandSubmission>
   humanHistory?: readonly string[]
+  hasOlderHistory?: boolean
   session: PortInput
   active: boolean
   paused?: boolean
@@ -46,7 +47,7 @@ export function CommandStatusHint({
   return <span className="sr-only" role="status">{label}</span>
 }
 
-export function CommandBar({ port, disabled, onSend, onSignal, humanHistory = [], session, active, paused, placeholder, onQueryHistory, onTextInput }: Props): React.JSX.Element {
+export function CommandBar({ port, disabled, onSend, onSignal, humanHistory = [], hasOlderHistory = false, session, active, paused, placeholder, onQueryHistory, onTextInput }: Props): React.JSX.Element {
   const menuId = useId()
   const { buffer, pending: sending, receipts } = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot)
   const [historyCursor, setHistoryCursor] = useState<HistoryCursor>()
@@ -75,12 +76,16 @@ export function CommandBar({ port, disabled, onSend, onSignal, humanHistory = []
     if (disabled || !active) setMenu(undefined)
   }, [disabled, active])
   const selectionPending = useRef(true)
-  const suffix = useMemo(() => focused && !composing && !menu && !disabled
-    ? suggestedSuffix(buffer, remoteSuggestion?.query === buffer.value ? remoteSuggestion.entries : humanHistory) : '', [buffer, humanHistory, remoteSuggestion, focused, composing, menu, disabled])
+  const canSuggest = focused && !composing && !menu && !disabled && !!buffer.value
+    && buffer.start === buffer.end && buffer.end === buffer.value.length
+  const localSuffix = useMemo(() => canSuggest ? suggestedSuffix(buffer, humanHistory) : '', [canSuggest, buffer, humanHistory])
+  const suffix = localSuffix || (canSuggest && hasOlderHistory && remoteSuggestion?.query === buffer.value
+    ? suggestedSuffix(buffer, remoteSuggestion.entries) : '')
 
   const historyQuery = menu?.query ?? buffer.value
   const historyContains = menu?.kind === 'search'
-  const queryEnabled = !composing && !disabled && (!!menu || (focused && !!buffer.value))
+  // Loaded history is newest first. A local prefix match is already the best suggestion.
+  const queryEnabled = hasOlderHistory && !composing && !disabled && (menuOpen || (canSuggest && !localSuffix))
   useEffect(() => {
     if (!queryEnabled || !queryHistoryRef.current) return
     let active = true
@@ -142,6 +147,7 @@ export function CommandBar({ port, disabled, onSend, onSignal, humanHistory = []
   const submit = async (keyTime?: number): Promise<void> => {
     if (disabled) return
     const command = session.snapshot().buffer.value.replace(/[\r\n]+$/, '')
+    setHistoryCursor(undefined)
     setMenu(undefined)
     await session.submit(command, () => onSend(command, keyTime), true)
   }
