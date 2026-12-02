@@ -7434,6 +7434,36 @@ fn run_windows_port_writer<W>(
     }
 }
 
+// The default Windows timer tick can turn each 1 ms inter-byte delay into
+// roughly 16 ms. Request finer timing only for the duration of a paced write.
+#[cfg(windows)]
+struct WindowsPacingTimer;
+
+#[cfg(windows)]
+impl WindowsPacingTimer {
+    fn for_write(bytes: usize, chunk_size: usize, delay: Duration) -> Option<Self> {
+        if bytes <= chunk_size || delay.is_zero() || delay >= Duration::from_millis(16) {
+            return None;
+        }
+        use windows_sys::Win32::Media::{TIMERR_NOERROR, timeBeginPeriod};
+        // SAFETY: this API takes a millisecond value and no pointers. Each
+        // successful request is released by Drop, including on cancellation.
+        if unsafe { timeBeginPeriod(1) } == TIMERR_NOERROR {
+            Some(Self)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for WindowsPacingTimer {
+    fn drop(&mut self) {
+        // SAFETY: this guard represents one successful timeBeginPeriod(1).
+        unsafe { windows_sys::Win32::Media::timeEndPeriod(1) };
+    }
+}
+
 #[cfg(windows)]
 fn write_with_blocking_pacing<W>(
     writer: &mut W,
@@ -7447,6 +7477,7 @@ where
 {
     let chunk_size = (pacing.chunk_size as usize).max(1);
     let chunk_delay = Duration::from_millis(pacing.chunk_delay_ms);
+    let _pacing_timer = WindowsPacingTimer::for_write(data.len(), chunk_size, chunk_delay);
     let mut written = 0;
     let mut error = None;
     let mut cancelled = false;
@@ -7554,6 +7585,8 @@ where
 {
     let chunk_size = (pacing.chunk_size as usize).max(1);
     let chunk_delay = Duration::from_millis(pacing.chunk_delay_ms);
+    #[cfg(windows)]
+    let _pacing_timer = WindowsPacingTimer::for_write(data.len(), chunk_size, chunk_delay);
     let mut written = 0;
     let mut error = None;
     let mut cancelled = false;
