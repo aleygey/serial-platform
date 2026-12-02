@@ -392,7 +392,7 @@ export function App(): React.JSX.Element {
                 return <Fragment key={JSON.stringify([scope, port])}>
                   {gap(index)}
                   {index > 0 && <Separator className="pane-divider" aria-label={`调整 ${layout.ports[index - 1]} 与 ${port} 的宽度`}><span /></Separator>}
-                  <Panel id={port} minSize="250px"><PortConsole selectedPort={port} colors={colors} paneOrder={layout.ports}
+                  <Panel id={port} minSize="250px"><PortConsole selectedPort={port} colors={colors}
                   events={snapshot.events[port]} configuredPort={snapshot.configuredPorts.find(item => item.config.port === port)}
                   serverId={snapshot.serverId} actor={snapshot.actor} connected={connected} modelFamilies={snapshot.modelFamilies} configRevision={snapshot.configRevision}
                   active={selectedPort === port} split={split} dragController={drag} swapTarget={swapTarget === port && draggedPort !== port}

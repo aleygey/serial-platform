@@ -24,7 +24,6 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
   events?: TimelineEvent[]
   colors: { accent: string; output: string }
   selectedPort: string
-  paneOrder: string[]
   active: boolean
   split: boolean
   session: PortInput
@@ -41,7 +40,7 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
 }
 
 export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, configuredPort, serverId, actor, connected, modelFamilies, configRevision,
-  colors, selectedPort, paneOrder, active, split, session, historyView, humanHistory, hasOlderHistory, onFocus, onClose, onReorder, dragController, swapTarget, animateEntry, setToast }: Props): React.JSX.Element {
+  colors, selectedPort, active, split, session, historyView, humanHistory, hasOlderHistory, onFocus, onClose, onReorder, dragController, swapTarget, animateEntry, setToast }: Props): React.JSX.Element {
   const headingDrag = usePortPointerDrag(selectedPort, split ? dragController : undefined)
   const [animateDrawer, setAnimateDrawer] = useState(false)
   const [drawerPreference, setDrawerPreference] = useState(historyView.expanded)
@@ -229,9 +228,9 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
 
   return <motion.article className={`port-console ${active ? 'is-active' : ''}`} aria-label={`${selectedPort} 控制台`} data-port={selectedPort}
     data-motion={paused ? 'paused' : undefined} data-swap-target={swapTarget || undefined} ref={frame}
-    onPointerDownCapture={focusPort} onFocusCapture={focusPort} layout={reduced ? false : 'position'} layoutDependency={paneOrder}
-    initial={!reduced && animateEntry ? { scale:0.96, opacity:0.76 } : false} animate={{ scale:1, opacity:1 }}
-    transition={reduced ? {duration:0} : {type:'spring', stiffness:420, damping:32, layout: { type: 'spring', stiffness: 490, damping: 39 } }}>
+    onPointerDownCapture={focusPort} onFocusCapture={focusPort}
+    initial={!reduced && animateEntry ? { opacity:0.76 } : false} animate={{ opacity:1 }}
+    transition={{duration: reduced ? 0 : 0.12}}>
     <div className="console-stack channel-body">
       <TerminalPane ref={terminal} diagnostics={diagnostics}
         diagnosticPanel={diagnostics && <InputDiagnosticPanel recorder={diagnostics} port={selectedPort} historyCount={events.length} />}

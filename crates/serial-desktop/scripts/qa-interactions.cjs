@@ -839,7 +839,7 @@ app.whenReady().then(async () => {
   await until(`!document.querySelector('.takeover-dialog')`)
   await clickAt(control)
   await clickAt('.takeover-dialog .is-primary')
-  await until(`document.querySelector('${control}')?.textContent === '释放控制'`)
+  await until(`!document.querySelector('.takeover-dialog[open]') && document.querySelector('${control}:enabled')?.textContent === '释放控制'`)
   await clickAt(control)
   await until(`document.querySelector('${control}')?.textContent === '获取控制'`)
   assert.equal(await js(`(async () => (await window.serial.bootstrap()).configuredPorts.find(p => p.config.port === 'COM7').session_state)()`), 'online')
