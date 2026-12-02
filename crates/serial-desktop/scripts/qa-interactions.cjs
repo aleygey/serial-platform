@@ -72,6 +72,8 @@ async function dragFromRail(port, { cancel = false } = {}) {
     const y = Math.round(b.top + 72)
     return {from:{x:Math.round(a.left + 18),y:Math.round(a.top + 14)},left:{x:Math.round(b.left+35),y},right:{x:Math.round(b.right-35),y}}
   })()`)
+  const panelWidths = "Array.from(document.querySelectorAll('.workspace-panels [data-panel]'), el => el.clientWidth)"
+  const before = await js(panelWidths)
   window.webContents.sendInputEvent({type:'mouseMove', ...from})
   window.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...from})
   for (const [start,end] of [[from,left],[left,right]]) {
@@ -80,7 +82,8 @@ async function dragFromRail(port, { cancel = false } = {}) {
       await pause(20)
     }
     const side = end === left ? 'first' : 'last'
-    await until(`document.querySelector('.workspace-panels > .insertion-gap:${side}-child[data-drop-preview]')?.clientWidth > document.querySelector('.pane-deck').clientWidth * 0.4`)
+    await until(`!!document.querySelector('.workspace-panels > .insertion-gap:${side}-child[data-drop-preview]')`)
+    assert.deepEqual(await js(panelWidths), before, 'Docking previews must not rewrap existing terminals')
   }
   if (cancel) await key('Escape')
   window.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...right})
@@ -133,6 +136,69 @@ async function checkModelSelection() {
   await until(`!document.querySelector('[data-slot="model-picker-panel"]')`)
 }
 
+async function checkCommandRecall() {
+  const input = "document.querySelector('[aria-label=\"输入串口命令\"]')"
+  await js(`${input}.focus()`)
+  await key('Up')
+  const newest = await js(`${input}.value`)
+  assert.equal(newest, 'cat /etc/version')
+  await key('Enter')
+  await until(`${input}.value === ''`)
+  await key('Up')
+  assert.equal(await js(`${input}.value`), newest, 'Up from the cleared editor must recall the most recent command again')
+  await key('Up')
+  assert.equal(await js(`${input}.value`), 'cat /proc/meminfo')
+  await key('Enter')
+  await until(`${input}.value === ''`)
+  await key('Up')
+  assert.equal(await js(`${input}.value`), 'cat /proc/meminfo')
+  await key('Down')
+  assert.equal(await js(`${input}.value`), '')
+}
+
+async function checkIdleInput(idleMs = 0) {
+  await js(`window.historyQueries = 0; const query = window.serial.queryHumanHistory;
+    window.serial.queryHumanHistory = (...args) => { window.historyQueries++; return query(...args) };
+    document.querySelector('.command-editor input').focus()`)
+  if (idleMs) {
+    await js(`document.querySelector('.command-editor input').addEventListener('input', event => {
+      requestAnimationFrame(() => { window.firstInputMs = performance.now() - event.timeStamp })
+    }, {once:true})`)
+    await pause(idleMs)
+  }
+  window.webContents.sendInputEvent({ type: 'char', keyCode: 'c' })
+  await until(`document.querySelector('.command-ghost').textContent.startsWith('cat /')`)
+  await pause(150)
+  assert.equal(await js('window.historyQueries'), 0, 'A cached prefix must display without a backend query')
+  if (idleMs) console.log('First input to next frame after', idleMs / 1000, 's idle:', await js('window.firstInputMs.toFixed(1)'), 'ms')
+  await js(`(async () => {
+    const state = await window.serial.bootstrap()
+    state.humanHistory.next_before_revision = 1
+    window.serial.queryHumanHistory = async () => { window.historyQueries++; return {entries:[{command:'uncached result'}]} }
+    await window.serial.savePreferences({})
+  })()`)
+  await fill('uncached')
+  await until(`document.querySelector('.command-ghost').textContent === 'uncached result'`)
+}
+
+async function checkDividerPreview() {
+  const width = "document.querySelector('.workspace-panels [data-panel] .terminal-scroll').clientWidth"
+  const before = await js(width)
+  const from = await js(`(() => { const r=document.querySelector('.pane-divider').getBoundingClientRect();
+    return {x:Math.round(r.left + r.width / 2), y:Math.round(r.top + r.height / 2)} })()`)
+  const to = { x: from.x + 85, y: from.y }
+  window.webContents.sendInputEvent({type:'mouseMove', ...from})
+  window.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...from})
+  for (let dx=10; dx<86; dx+=15) {
+    window.webContents.sendInputEvent({type:'mouseMove',modifiers:['leftButtonDown'], x:from.x+dx, y:from.y})
+    await pause(20)
+  }
+  await until(`!!document.querySelector('[data-separator-overlay="active"]')`)
+  assert.equal(await js(width), before, 'The terminal width must stay stable until release')
+  window.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...to})
+  await until(`${width} > ${before + 45}`)
+}
+
 async function checkTcpConfiguration() {
   await js(`document.querySelector('[data-slot="gooey-nav-segment"]:last-child button').click()`)
   await until(`!!document.querySelector('.settings-sections [data-id="serial"]')`)
@@ -147,8 +213,14 @@ async function checkTcpConfiguration() {
   await until(`document.querySelector('.editor-heading .primary-button').disabled`)
   await set('192.168.1.252:10001')
   await until(`!document.querySelector('.editor-heading .primary-button').disabled && !document.querySelector('[role="tabpanel"][data-active="true"] .baud-value')`)
+  const profile = '[aria-label="交互 Profile"]'
+  await clickAt(profile)
+  await clickAt('[role="option"][data-id="TL-AS7230 Shell"]')
   await clickAt('.editor-heading .primary-button')
-  await until(`(async () => (await window.serial.bootstrap()).configuredPorts.some(p=>p.config.port==='192.168.1.252:10001'))()`)
+  await until(`(async () => (await window.serial.bootstrap()).configuredPorts.some(p=>p.config.port==='192.168.1.252:10001' && p.config.model_profile==='TL-AS7230 Shell'))()`)
+  await clickAt('.settings-sections [data-id="model"]')
+  await until(`['COM6','192.168.1.252:10001'].every(port=>[...document.querySelectorAll('.profile-bindings li')].some(el=>el.textContent===port))`)
+  await clickAt('.settings-sections [data-id="serial"]')
 }
 
 async function checkNativeTitleBar() {
@@ -253,6 +325,20 @@ app.whenReady().then(async () => {
     app.exit(0)
     return
   }
+  if (process.argv.includes('--idle-input')) {
+    await checkIdleInput(65_000)
+    app.exit(0)
+    return
+  }
+  await checkCommandRecall()
+  await checkIdleInput()
+  if (process.argv.includes('--command-recall')) {
+    console.log('PASS: command recall after repeated submissions')
+    app.exit(0)
+    return
+  }
+  await window.loadFile(join(__dirname, '../out/renderer/index.html'), { query: { qa: '1', theme: 'dark' } })
+  await until(`!!document.querySelector('[aria-label="输入串口命令"]')`)
   await js(`window.qaCommands = []; window.qaSignals = []; window.serial.sendCommand = async (port, command) => { window.qaCommands.push({port, command}); return {status:'accepted'} }; window.serial.sendSignal = async (port, signal) => { window.qaSignals.push({port, signal}); return {status:'accepted'} }; true`)
   await fill('cat')
   await until(`document.querySelector('.command-ghost').textContent === 'cat /etc/version'`)
@@ -289,6 +375,7 @@ app.whenReady().then(async () => {
   await dragFromRail('COM7', {cancel:true})
   assert.equal(await js(`document.querySelectorAll('.port-console').length`), 1)
   await dragFromRail('COM7')
+  await checkDividerPreview()
   await until(`document.querySelectorAll('.port-console').length === 2`)
   await fill('version', 7, 7, 'COM6')
   await fill('uptime', 6, 6, 'COM7')

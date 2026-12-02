@@ -86,6 +86,23 @@ describe('desktop backend controls', () => {
     expect(mergeDesktopSnapshotEvent(result, batch)).toBe(result)
   })
 
+  it('recalls fresh confirmed Human lines while the history index catches up', () => {
+    const snapshot = createQaSnapshot()
+    const previous = snapshot.events.COM6.at(-1)!
+    const entry = snapshot.humanHistory!.entries.at(-1)!
+    const tx = { ...previous, seq: previous.seq + 1, direction: 'tx' as const, kind: 'tx', actor: { id: 'desk', label: 'Desktop', kind: 'human' as const },
+      operation_id: 'resubmit', wall_time_ns: entry.wall_time_ns + 1_000_000, metadata: { human_line_input: entry.command } }
+    const sent = mergeDesktopSnapshotEvent(snapshot, { type: 'timeline', event: tx })!
+    expect(sent.recentLines?.map(line => line.command)).toEqual([entry.command])
+    const stale = mergeDesktopSnapshotEvent(sent, { type: 'snapshot', snapshot })!
+    expect(stale.recentLines).toEqual(sent.recentLines)
+    const history = { ...snapshot.humanHistory!, revision: 5, entries: [{ ...entry, revision: 5, wall_time_ns: tx.wall_time_ns }] }
+    expect(mergeDesktopSnapshotEvent(stale, { type: 'human-history', history, singleEntry: true })?.recentLines).toBeUndefined()
+    for (const invalid of [{ ...tx, replay: true }, { ...tx, metadata: { ...tx.metadata, partial: true } }]) {
+      expect(mergeDesktopSnapshotEvent(snapshot, { type: 'timeline', event: invalid })?.recentLines).toBeUndefined()
+    }
+  })
+
   it('applies port and history updates without rebuilding the serial output or accepting stale state', () => {
     const base = createQaSnapshot()
     const preferences = { ...base.preferences, selectedPort: 'COM7' }
@@ -199,6 +216,7 @@ describe('desktop backend controls', () => {
     expect(profileMarkup).toContain('readOnly=""')
     expect(profileMarkup).toMatch(/aria-label="删除机型 Profile TL-AS7230 Shell"[^>]*disabled=""/)
     expect(profileMarkup).toContain('title="请先在串口配置中改绑或解绑"')
+    expect(profileMarkup).toContain('<code>COM6</code>')
 
     const familyMarkup = renderToStaticMarkup(
       <ModelFamilyEditor families={snapshot.modelFamilies} configuredPorts={snapshot.configuredPorts} onSave={action} />
@@ -206,7 +224,7 @@ describe('desktop backend controls', () => {
     expect(familyMarkup).toMatch(/aria-label="删除机型系列 TL-AS7230"[^>]*disabled=""/)
     expect(familyMarkup).toMatch(/aria-label="具体型号 1"[^>]*readOnly=""/)
     expect(familyMarkup).toMatch(/aria-label="删除具体型号 TL-AS7230-W 1.0"[^>]*disabled=""/)
-    expect(familyMarkup).not.toContain('已绑定 COM6')
+    expect(familyMarkup).toMatch(/class="model-port-bindings">关联串口\s+COM6</)
   })
 
   it('rejects silently removing a concrete model that is still bound to a port', () => {

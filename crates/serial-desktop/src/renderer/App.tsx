@@ -10,8 +10,8 @@ import type {
 } from '../shared/contracts'
 import { isApprovalActionable } from '../shared/run-start'
 import { paletteId, palettes } from '../shared/appearance'
-import { applyHistoryEntry } from '../shared/human-history'
-import { Group, Panel, Separator, type GroupImperativeHandle, type Layout } from 'react-resizable-panels'
+import { applyHistoryEntry, HISTORY_WINDOW } from '../shared/human-history'
+import { Group, Panel, Separator, SeparatorOverlay, type GroupImperativeHandle, type Layout } from 'react-resizable-panels'
 import { motion } from 'motion/react'
 import { DockPreview, InsertionGap, usePortDrag } from './components/PortDrag'
 import { PortConsole } from './components/PortConsole'
@@ -31,7 +31,17 @@ import { useReleaseUpdates } from './lib/use-release-updates'
 import type { ReleaseUpdates } from './lib/use-release-updates'
 
 type Page = 'console' | 'settings' | 'macros'
-type ConsoleSnapshot = DesktopSnapshot & { missingHistoryRevision?: number }
+type ConfirmedLine = { command: string; wall_time_ns: number }
+type ConsoleSnapshot = DesktopSnapshot & { missingHistoryRevision?: number; recentLines?: ConfirmedLine[] }
+
+// A confirmed TX can reach the editor before the coalesced history page.
+// Retire that temporary ordering as soon as the index contains the same write.
+function pendingHistoryLines(lines: ConfirmedLine[] | undefined, history: DesktopSnapshot['humanHistory']) {
+  if (!lines?.length || !history) return lines
+  const saved = new Map(history.entries.map(entry => [entry.command, entry.wall_time_ns]))
+  const pending = lines.filter(line => (saved.get(line.command) ?? -Infinity) < line.wall_time_ns)
+  return pending.length ? pending : undefined
+}
 
 export function App(): React.JSX.Element {
   const [snapshot, setSnapshot] = useState<ConsoleSnapshot>()
@@ -60,7 +70,12 @@ export function App(): React.JSX.Element {
   const layoutScope = useRef(scope)
   const sessions = useMemo(() => new Map<string, { input: PortInput; history: AgentHistoryView }>(), [scope])
   const knownPorts = useMemo(() => [...new Set([...(snapshot?.configuredPorts ?? []).map((port) => port.config.port), ...(snapshot?.availablePorts ?? []).map((port) => port.name)])], [snapshot?.configuredPorts, snapshot?.availablePorts])
-  const humanHistory = useMemo(() => snapshot?.humanHistory?.entries.map((item) => item.command) ?? [], [snapshot?.humanHistory])
+  const humanHistory = useMemo(() => {
+    const saved = snapshot?.humanHistory?.entries.map(entry => entry.command) ?? []
+    return snapshot?.recentLines?.length
+      ? [...new Set([...snapshot.recentLines.map(line => line.command), ...saved])].slice(0, HISTORY_WINDOW)
+      : saved
+  }, [snapshot?.humanHistory, snapshot?.recentLines])
   const [railOrder, setRailOrder] = useState<{ scope: string; ports: string[] }>()
   const railPorts = useMemo(() => railOrder?.scope === scope
     ? [...railOrder.ports.filter(port => knownPorts.includes(port)), ...knownPorts.filter(port => !railOrder.ports.includes(port))] : knownPorts, [railOrder, scope, knownPorts])
@@ -310,7 +325,7 @@ export function App(): React.JSX.Element {
     lines: (snapshot.events[draggedPort] ?? []).slice(-12).filter(e => e.direction === 'rx' || e.direction === 'tx')
       .flatMap(e => e.text.slice(-240).split(/[\r\n]+/)).filter(Boolean).slice(-3),
   } : undefined
-  const gap = (index: number) => <InsertionGap active={inserting && slot === index} preview={dockPreview} weight={drag.drag?.weight ?? 1} />
+  const gap = (index: number) => <InsertionGap active={inserting && slot === index} />
   const split = layout.ports.length > 1
   const connected = snapshot.connection === 'connected'
   const preferences = snapshot.preferences
@@ -359,7 +374,7 @@ export function App(): React.JSX.Element {
             endpoint={snapshot.preferences.endpoint} />
           <main className="console-workspace">
             <div ref={deckRef} className={`pane-deck ${split ? 'is-split' : ''}`}
-              data-dragging={!!drag.drag || undefined} data-settling={drag.settling || undefined}
+              data-dragging={!!drag.drag || undefined}
               onScroll={({ currentTarget: deck }) => {
                 // On a phone, a swipe selects the terminal that snaps into view.
                 const width = deck.clientWidth
@@ -368,8 +383,9 @@ export function App(): React.JSX.Element {
                 const port = layout.ports[index]
                 if (port && Math.abs(deck.scrollLeft - index * width) < 1) selectPort(port)
               }}>
-              {layout.ports.length > 0 ? <Group className="workspace-panels" orientation="horizontal" aria-label="串口分栏"
+              {layout.ports.length > 0 ? <Group className="workspace-panels" orientation="horizontal" aria-label="串口分栏" resizePreviewMode="separator"
                 groupRef={groupRef} defaultLayout={pendingWidths.current} style={{ '--pane-count': layout.ports.length } as React.CSSProperties}>
+              <SeparatorOverlay className="pane-divider-preview" />
               {layout.ports.map((port, index) => {
                 let session = sessions.get(port)
                 if (!session) { session = { input: new PortInput(), history: { rows: {} } }; sessions.set(port, session) }
@@ -381,6 +397,7 @@ export function App(): React.JSX.Element {
                   serverId={snapshot.serverId} actor={snapshot.actor} connected={connected} modelFamilies={snapshot.modelFamilies} configRevision={snapshot.configRevision}
                   active={selectedPort === port} split={split} dragController={drag} swapTarget={swapTarget === port && draggedPort !== port}
                   animateEntry={!!pendingWidths.current && selectedPort === port} session={session.input} historyView={session.history} humanHistory={humanHistory}
+                  hasOlderHistory={!snapshot.humanHistory || snapshot.humanHistory.next_before_revision != null || snapshot.missingHistoryRevision !== undefined}
                   onReorder={reorderPortView} setToast={setToast} onFocus={selectPort} onClose={closePortView} /></Panel>
                 </Fragment>
               })}
@@ -391,7 +408,7 @@ export function App(): React.JSX.Element {
                     <button type="button" onClick={() => setPage('settings')}><Settings2 size={15} /> 打开配置</button></>}
               </div>}
             </div>
-            {drag.drag && !drag.drag.keyboard && !inserting && dockPreview && <motion.div className="drag-port-label" aria-hidden style={{x:drag.x, y:drag.y}}><DockPreview preview={dockPreview} floating /></motion.div>}
+            {drag.drag && !drag.drag.keyboard && (layout.ports.length > 0 || !inserting) && dockPreview && <motion.div className="drag-port-label" aria-hidden style={{x:drag.x, y:drag.y}}><DockPreview preview={dockPreview} floating /></motion.div>}
             {drag.drag?.keyboard && <span className="sr-only" role="status">{`${drag.drag.port} · 插入位置 ${(slot ?? 0) + 1}，左右键调整，回车放置，Esc 取消`}</span>}
           </main>
         </div>
@@ -414,7 +431,10 @@ export function mergeDesktopSnapshotEvent(
   current: ConsoleSnapshot | undefined,
   event: DesktopEvent
 ): ConsoleSnapshot | undefined {
-  if (event.type === 'snapshot') return event.snapshot
+  if (event.type === 'snapshot') {
+    if (!current?.recentLines || current.serverId !== event.snapshot.serverId || current.daemonEpoch !== event.snapshot.daemonEpoch) return event.snapshot
+    return { ...event.snapshot, recentLines: pendingHistoryLines(current.recentLines, event.snapshot.humanHistory) }
+  }
   if (!current) return current
   if (event.type === 'preferences') return { ...current, preferences: event.preferences }
   if (event.type === 'connection') {
@@ -436,7 +456,7 @@ export function mergeDesktopSnapshotEvent(
     if (event.singleEntry && history.revision === current.humanHistory?.revision) return current
     const next = event.singleEntry ? applyHistoryEntry(current.humanHistory, history) : history
     if (!next) return { ...current, missingHistoryRevision: Math.max(history.revision, current.missingHistoryRevision ?? 0) }
-    return { ...current, humanHistory: next, missingHistoryRevision:
+    return { ...current, humanHistory: next, recentLines: pendingHistoryLines(current.recentLines, next), missingHistoryRevision:
       (current.missingHistoryRevision ?? 0) > next.revision ? current.missingHistoryRevision : undefined }
   }
   if (event.type === 'port-status') {
@@ -452,11 +472,21 @@ export function mergeDesktopSnapshotEvent(
   const incoming = event.type === 'timeline' ? [event.event] : event.events
   const epochs = new Map(current.configuredPorts.map(port => [port.config.port, port.daemon_epoch]))
   const batches = new Map<string, typeof incoming>()
+  let recentLines = current.recentLines
   for (const entry of incoming) {
     if (epochs.get(entry.port) !== entry.daemon_epoch) continue
     const pending = batches.get(entry.port)
     const last = pending?.at(-1) ?? current.events[entry.port]?.at(-1)
     if (last?.daemon_epoch === entry.daemon_epoch && last.seq >= entry.seq) continue
+    const command = entry.metadata.human_line_input
+    if (!entry.replay && entry.kind === 'tx' && entry.actor?.kind === 'human' && entry.operation_id
+        && entry.metadata.partial !== true && typeof command === 'string' && command.length > 0
+        && !/\p{Cc}/u.test(command) && new TextEncoder().encode(command).length <= 4096) {
+      const line = { command, wall_time_ns: entry.wall_time_ns }
+      if (!current.humanHistory?.entries.some(saved => saved.command === command && saved.wall_time_ns >= line.wall_time_ns)) {
+        recentLines = [line, ...(recentLines ?? []).filter(previous => previous.command !== command)].slice(0, HISTORY_WINDOW)
+      }
+    }
     if (pending) pending.push(entry)
     else batches.set(entry.port, [entry])
   }
@@ -467,7 +497,7 @@ export function mergeDesktopSnapshotEvent(
     const retained = prior[0]?.daemon_epoch === entries[0].daemon_epoch ? prior : []
     events[port] = retained.slice(Math.max(0, retained.length + entries.length - 12_000)).concat(entries.slice(-12_000))
   }
-  return { ...current, events }
+  return { ...current, events, recentLines }
 }
 
 const pages = ['console', 'macros', 'settings'] as const

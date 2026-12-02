@@ -16,7 +16,9 @@ Serial Platform Desktop 是 Electron + React 桌面客户端。它与 TUI 使用
 
 首次使用桌面客户端时，向导会询问串口、Shell 提示符和健康检查需求。提示符示意使用 Animata 的 Typing Text。把向导生成的任务交给已接入 Serial MCP 的外部 Agent，查看返回的方案并确认保存，即可运行一次心跳或状态检查。已有工作区可在「配置 → 应用 → 打开首次配置向导」进入。[配置邀请契约](../../docs/MCP_TOOLS.md#首次配置邀请)
 
-拖动分隔线可调整栏宽。拖动标题中的串口名可交换分栏位置，聚焦串口名后也可用左右方向键移动。点击标题中的机型可直接切换当前串口的型号。
+拖动分隔线时可以预览新栏宽，松手后终端按新宽度换行。拖动标题中的串口名可交换分栏位置，聚焦串口名后也可用左右方向键移动。点击标题中的机型可直接切换当前串口的型号。
+
+在「配置 → 串口配置 → 设备」选中本机串口或 TCP 地址，选择「交互 Profile」后点击「保存串口配置」。在「机型 Profile」页查看使用该 Profile 的全部串口。「机型名称」页按具体型号显示串口的设备身份。
 
 Rare UI 的 Gooey Nav 和 Bounce Sidebar 用于导航，Prompt Box 负责单行发送，Matrix Orb 表示外部 Agent 占用。Rail TOC 和 Step Player 跟随串口事件，Model Picker 和 Animated Counter 用于通信参数，Theme Selector 用于切换外观。Motion-Primitives 的 Disclosure、Accordion、Scroll Progress、Transition Panel、Animated Background 和 Text Effect 分别用于展开详情、宏指南、滚动进度、切换、选中态和命令出现。组件通过各自的官方安装器加入本项目。[Rare UI](https://github.com/swamimalode07/rare-ui) · [Motion-Primitives](https://github.com/ibelick/motion-primitives)
 

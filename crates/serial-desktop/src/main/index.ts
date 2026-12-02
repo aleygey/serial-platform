@@ -94,7 +94,7 @@ function installIpc(): void {
     coordinator!.sendCommand(port, command, traceId))
   ipcMain.handle('serial:send-signal', (_event, port: string, signal: 'ctrl_c' | 'ctrl_d') => coordinator!.sendSignal(port, signal))
   ipcMain.handle('serial:human-history', (_event, query: string, contains: boolean, limit?: number) => coordinator!.queryHumanHistory(query, contains, limit))
-  ipcMain.handle('serial:agent-history', (_event, port: string) => coordinator!.agentHistory(port))
+  ipcMain.handle('serial:agent-history', (_event, port: string, ifNoneMatch?: string) => coordinator!.agentHistory(port, ifNoneMatch))
   ipcMain.handle('serial:clear-agent-history', (_event, port: string, ids?: string[]) => coordinator!.clearAgentHistory(port, ids))
   ipcMain.handle('serial:agent-run-events', (_event, record: import('../shared/contracts').AgentRunRecord) => coordinator!.agentRunEvents(record))
   ipcMain.handle('serial:command-evidence', (_event, target: Parameters<import('../shared/contracts').DesktopBridge['commandEvidence']>[0]) => coordinator!.commandEvidence(target))

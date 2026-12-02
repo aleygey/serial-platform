@@ -10,6 +10,8 @@ import type {
   Actor,
   InputSendTiming,
   HumanCommandHistory,
+  AgentHistoryResponse,
+  DesktopBridge,
   MacroListQuery,
   MacroListResponse,
   MacroSaveRequest,
@@ -373,8 +375,15 @@ export class SerialClient extends EventEmitter {
     return this.get<HumanCommandHistory>(`/api/v1/history/commands?${parameters}`)
   }
 
-  async agentHistory(port: string): Promise<import('../shared/contracts').AgentHistoryResponse> {
-    return this.get(`/api/v1/ports/${encodeURIComponent(port)}/agent-history`)
+  async agentHistory(port: string, ifNoneMatch?: string): ReturnType<DesktopBridge['agentHistory']> {
+    const response = await fetch(`${this.endpoint}/api/v1/ports/${encodeURIComponent(port)}/agent-history`, {
+      headers: ifNoneMatch ? { 'If-None-Match': ifNoneMatch } : undefined,
+      signal: AbortSignal.timeout(8_000)
+    })
+    if (response.status === 304 && ifNoneMatch) return null
+    if (!response.ok) throw new SerialHttpError(response.status, (await response.text()).trim())
+    const history: AgentHistoryResponse = await response.json()
+    return { ...history, etag: response.headers.get('etag') ?? undefined }
   }
 
   async commandEvidence(target: Parameters<import('../shared/contracts').DesktopBridge['commandEvidence']>[0]): Promise<TimelineEvent[]> {

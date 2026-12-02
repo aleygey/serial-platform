@@ -77,7 +77,10 @@ export function installQaBridge(): boolean {
     createSetup: async () => { throw new Error('请在桌面应用中创建配置任务，外部 Agent 将通过 Serial MCP 接收任务。') },
     readSetup: async () => { throw new Error('请在创建任务的桌面应用中查看 Agent 方案。') },
     applySetup: async () => { throw new Error('请在桌面应用中应用 Agent 方案。') },
-    agentHistory: async port => ({ server_id: 'qa-server', runs: [], visibility: { revision: visibilityRevision, hidden: hidden.get(port) ?? [] }, truncated: false, indexing: false }),
+    agentHistory: async (port, ifNoneMatch) => {
+      const etag = '"' + visibilityRevision + '"'
+      return etag === ifNoneMatch ? null : { server_id: 'qa-server', runs: [], visibility: { revision: visibilityRevision, hidden: hidden.get(port) ?? [] }, truncated: false, indexing: false, etag }
+    },
     clearAgentHistory: async (port, ids) => {
       const ended = (snapshot.events[port] ?? []).filter(e => ['run_ended', 'run_aborted'].includes(e.kind) && e.run_id).map(e => e.run_id!)
       const next = [...new Set([...(hidden.get(port) ?? []), ...ended.filter(id => !ids || ids.includes(id))])]

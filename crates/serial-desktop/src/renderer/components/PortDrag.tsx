@@ -7,17 +7,15 @@ interface Drag {
   port: string
   index: number | null
   railTarget?: string
-  weight: number
   keyboard: boolean
 }
 
 export function usePortDrag(deck: RefObject<HTMLDivElement | null>, onDrop: (port: string, index: number) => void, onRailDrop: (port: string, target: string) => void) {
   const [drag, setDrag] = useState<Drag | null>(null)
-  const [settling, setSettling] = useState(false)
-  const settleTimer = useRef<number>(undefined)
+  const moveFrame = useRef<number>(undefined)
   const live = useRef<Drag | null>(null)
   const centers = useRef<number[]>([])
-  const geometry = useRef<{ right: number; port: string }[]>([])
+  const rightEdges = useRef<number[]>([])
   const sourceIndex = useRef(-1)
   const pointer = useRef<Point | null>(null)
   const x = useMotionValue(0)
@@ -27,11 +25,8 @@ export function usePortDrag(deck: RefObject<HTMLDivElement | null>, onDrop: (por
     setDrag(next)
   }, [])
   const cancel = useCallback(() => {
-    if (live.current?.index != null) {
-      window.clearTimeout(settleTimer.current)
-      setSettling(true)
-      settleTimer.current = window.setTimeout(() => setSettling(false), 320)
-    }
+    if (moveFrame.current !== undefined) cancelAnimationFrame(moveFrame.current)
+    moveFrame.current = undefined
     pointer.current = null
     update(null)
   }, [update])
@@ -46,8 +41,8 @@ export function usePortDrag(deck: RefObject<HTMLDivElement | null>, onDrop: (por
     if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null
     const offset = clientX - rect.left + area.scrollLeft
     if (sourceIndex.current >= 0) {
-      const hit = geometry.current.findIndex(item => offset <= item.right)
-      const target = hit < 0 ? geometry.current.length - 1 : hit
+      const hit = rightEdges.current.findIndex(right => offset <= right)
+      const target = hit < 0 ? rightEdges.current.length - 1 : hit
       return target > sourceIndex.current ? target + 1 : target
     }
     const index = centers.current.findIndex(center => offset < center)
@@ -56,30 +51,28 @@ export function usePortDrag(deck: RefObject<HTMLDivElement | null>, onDrop: (por
   const begin = useCallback((port: string, point?: Point) => {
     const area = deck.current
     if (!area || document.querySelector('[aria-modal="true"]')) return
-    window.clearTimeout(settleTimer.current)
-    setSettling(false)
     pointer.current = point ?? null
     const left = area.getBoundingClientRect().left - area.scrollLeft
     const panels = Array.from(area.querySelectorAll<HTMLElement>('[data-panel]'))
-    // Keep the hit regions stable while the actual panels animate out of the way.
-    geometry.current = panels.map(panel => ({ port: panel.id, right: panel.getBoundingClientRect().right - left }))
+    const boxes = panels.map(panel => panel.getBoundingClientRect())
+    rightEdges.current = boxes.map(box => box.right - left)
     sourceIndex.current = panels.findIndex(panel => panel.id === port)
-    centers.current = panels.map(panel => {
-      const box = panel.getBoundingClientRect()
-      return box.left - left + box.width / 2
-    })
-    const weight = (node: HTMLElement) => Number.parseFloat(getComputedStyle(node).flexGrow) || 1
-    const existing = panels.find(panel => panel.id === port)
-    const share = existing ? weight(existing) : panels.reduce((sum, node) => sum + weight(node), 0) / (panels.length || 1)
-    update({port, weight: share || 1, keyboard: !point, index: point ? pointIndex(point) : panels.length})
+    centers.current = boxes.map(box => box.left - left + box.width / 2)
+    update({port, keyboard: !point, index: point ? pointIndex(point) : panels.length})
   }, [deck, pointIndex, update])
   const move = useCallback((point: Point) => {
-    const current = live.current
-    if (!current) return
+    if (!live.current) return
     pointer.current = point
-    const index = pointIndex(point)
-    const railTarget = index === null ? railTargetAt(point) : undefined
-    if (current.index !== index || current.railTarget !== railTarget) update({ ...current, index, railTarget })
+    if (moveFrame.current !== undefined) return
+    moveFrame.current = requestAnimationFrame(() => {
+      moveFrame.current = undefined
+      const current = live.current
+      const latest = pointer.current
+      if (!current || !latest) return
+      const index = pointIndex(latest)
+      const railTarget = index === null ? railTargetAt(latest) : undefined
+      if (current.index !== index || current.railTarget !== railTarget) update({ ...current, index, railTarget })
+    })
   }, [pointIndex, update])
   const finish = useCallback((point?: Point) => {
     const current = live.current
@@ -90,10 +83,9 @@ export function usePortDrag(deck: RefObject<HTMLDivElement | null>, onDrop: (por
       if (target && target !== current.port) onRailDrop(current.port, target)
       return cancel()
     }
-    pointer.current = null
-    update(null)
+    cancel()
     onDrop(current.port, index)
-  }, [cancel, onDrop, onRailDrop, pointIndex, update])
+  }, [cancel, onDrop, onRailDrop, pointIndex])
   const step = useCallback((direction: number) => {
     const current = live.current
     if (current?.keyboard) update({ ...current, index: Math.min(centers.current.length, Math.max(0, (current.index ?? 0) + direction)) })
@@ -127,7 +119,7 @@ export function usePortDrag(deck: RefObject<HTMLDivElement | null>, onDrop: (por
     frame = requestAnimationFrame(scrollNearEdge)
     return () => cancelAnimationFrame(frame)
   }, [deck, pointerDragging, pointIndex, update])
-  useEffect(() => () => window.clearTimeout(settleTimer.current), [])
+  useEffect(() => () => { if (moveFrame.current !== undefined) cancelAnimationFrame(moveFrame.current) }, [])
   useEffect(() => {
     if (!dragging) return
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); cancel() } }
@@ -140,8 +132,8 @@ export function usePortDrag(deck: RefObject<HTMLDivElement | null>, onDrop: (por
       window.removeEventListener('blur', cancel)
     }
   }, [dragging, cancel])
-  return useMemo(() => ({ drag, settling, x, y, begin, move, finish, cancel, step }),
-    [drag, settling, x, y, begin, move, finish, cancel, step])
+  return useMemo(() => ({ drag, x, y, begin, move, finish, cancel, step }),
+    [drag, x, y, begin, move, finish, cancel, step])
 }
 
 export type PortDragController = ReturnType<typeof usePortDrag>
@@ -223,8 +215,6 @@ export function DockPreview({ preview, floating = false }: { preview: PortPrevie
   </motion.div>
 }
 
-export function InsertionGap({ active, weight, preview }: { active: boolean; weight: number; preview?: PortPreview }) {
-  return <div className="insertion-gap" data-drop-preview={active || undefined} aria-hidden style={{flexGrow: active ? weight : 0}}>
-    {active && preview && <DockPreview preview={preview} />}
-  </div>
+export function InsertionGap({ active }: { active: boolean }) {
+  return <div className="insertion-gap" data-drop-preview={active || undefined} aria-hidden />
 }

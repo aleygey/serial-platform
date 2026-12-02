@@ -30,6 +30,7 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
   session: PortInput
   historyView: AgentHistoryView
   humanHistory: string[]
+  hasOlderHistory: boolean
   onFocus: (port: string) => void
   dragController: PortDragController
   swapTarget: boolean
@@ -40,7 +41,7 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
 }
 
 export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, configuredPort, serverId, actor, connected, modelFamilies, configRevision,
-  colors, selectedPort, paneOrder, active, split, session, historyView, humanHistory, onFocus, onClose, onReorder, dragController, swapTarget, animateEntry, setToast }: Props): React.JSX.Element {
+  colors, selectedPort, paneOrder, active, split, session, historyView, humanHistory, hasOlderHistory, onFocus, onClose, onReorder, dragController, swapTarget, animateEntry, setToast }: Props): React.JSX.Element {
   const headingDrag = usePortPointerDrag(selectedPort, split ? dragController : undefined)
   const [animateDrawer, setAnimateDrawer] = useState(false)
   const [drawerPreference, setDrawerPreference] = useState(historyView.expanded)
@@ -82,6 +83,7 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let etag: string | undefined
     const context = `${serverId ?? ''}:${selectedPort ?? ''}`
     historyContext.current = context
     setAgentArchive(undefined)
@@ -91,9 +93,11 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
     const refresh = async (): Promise<void> => {
       if (!selectedPort) return
       try {
-        const history = await window.serial.agentHistory(selectedPort)
-        if (!cancelled && history.server_id === serverId) setAgentArchive((current) =>
-          current && current.visibility.revision > history.visibility.revision ? current : history)
+        const history = await window.serial.agentHistory(selectedPort, etag)
+        if (!cancelled && history && history.server_id === serverId) {
+          etag = history.etag
+          setAgentArchive((current) => current && current.visibility.revision > history.visibility.revision ? current : history)
+        }
       } catch { /* Live console remains usable when an older daemon has no panel index. */ }
       if (!cancelled) timer = setTimeout(() => void refresh(), 5000)
     }
@@ -225,7 +229,7 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
 
   return <motion.article className={`port-console ${active ? 'is-active' : ''}`} aria-label={`${selectedPort} 控制台`} data-port={selectedPort}
     data-motion={paused ? 'paused' : undefined} data-swap-target={swapTarget || undefined} ref={frame}
-    onPointerDownCapture={focusPort} onFocusCapture={focusPort} layout={reduced ? false : 'position'} layoutDependency={dragController.drag ? undefined : paneOrder}
+    onPointerDownCapture={focusPort} onFocusCapture={focusPort} layout={reduced ? false : 'position'} layoutDependency={paneOrder}
     initial={!reduced && animateEntry ? { scale:0.96, opacity:0.76 } : false} animate={{ scale:1, opacity:1 }}
     transition={reduced ? {duration:0} : {type:'spring', stiffness:420, damping:32, layout: { type: 'spring', stiffness: 490, damping: 39 } }}>
     <div className="console-stack channel-body">
@@ -273,7 +277,7 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
         toggleRef={historyToggle} expanded={historyOpen} historyId={historyId} onToggleHistory={() => { setAnimateDrawer(true); setHistoryOpen(!historyOpen) }}
         paused={paused} onToggleMotion={() => setPaused(!paused)} />
     </section>
-    <CommandBar port={selectedPort} paused={paused} session={session} active={active} humanHistory={humanHistory}
+    <CommandBar port={selectedPort} paused={paused} session={session} active={active} humanHistory={humanHistory} hasOlderHistory={hasOlderHistory}
       disabled={!activity.canWrite}
       placeholder={!online ? '打开串口后可发送命令' : !activity.canWrite ? '等待串口控制权释放' : '输入命令…'}
       onQueryHistory={async (query, contains, limit) => (await window.serial.queryHumanHistory(query, contains, limit)).entries.map((entry) => entry.command)}

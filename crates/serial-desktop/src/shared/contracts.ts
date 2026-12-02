@@ -315,7 +315,7 @@ export interface DesktopBridge {
   sendCommand(port: string, command: string, traceId?: string): Promise<HumanCommandSubmission>
   sendSignal(port: string, signal: 'ctrl_c' | 'ctrl_d'): Promise<HumanCommandSubmission>
   queryHumanHistory(query: string, contains?: boolean, limit?: number): Promise<HumanCommandHistory>
-  agentHistory(port: string): Promise<AgentHistoryResponse>
+  agentHistory(port: string, ifNoneMatch?: string): Promise<(AgentHistoryResponse & { etag?: string }) | null>
   clearAgentHistory(port: string, ids?: string[]): Promise<AgentHistoryVisibility>
   agentRunEvents(record: AgentRunRecord): Promise<{ events: TimelineEvent[]; limited: boolean }>
   commandEvidence(target: { port: string; epoch: string; firstSeq: number; throughSeq: number }): Promise<TimelineEvent[]>

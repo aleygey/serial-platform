@@ -7,7 +7,7 @@ use axum::Json;
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use futures_util::{SinkExt, StreamExt};
@@ -420,11 +420,28 @@ async fn human_command_history(
 async fn agent_history(
     State(state): State<AppState>,
     Path(port): Path<String>,
-) -> Result<Json<serial_protocol::AgentHistoryResponse>, ApiError> {
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let store = state.inner.journal.run_history.clone();
     let epoch = state.inner.daemon_epoch;
+    // A concurrent write invalidates this tag on the next poll even if the
+    // scan below already picked up part of that change.
+    let tag = store
+        .stable_revision(&port)
+        .map(|revision| format!("\"{epoch}-{revision}\""));
+    if let Some(tag) = &tag
+        && headers
+            .get_all(header::IF_NONE_MATCH)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|s| s.split(','))
+            .map(str::trim)
+            .any(|v| v == "*" || v.strip_prefix("W/").unwrap_or(v) == tag)
+    {
+        return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag.as_str())]).into_response());
+    }
     let server_id = state.inner.config.read().await.server_id;
-    tokio::task::spawn_blocking(move || {
+    let history = tokio::task::spawn_blocking(move || {
         let visibility = store.visibility(&port)?;
         let mut runs = store.list(&port, epoch)?;
         runs.retain(|record| visibility.hidden.binary_search(&record.run.id).is_err());
@@ -447,8 +464,16 @@ async fn agent_history(
     })
     .await
     .map_err(|error| ApiError::Internal(error.to_string()))?
-    .map(Json)
-    .map_err(|error| ApiError::Internal(error.to_string()))
+    .map_err(|error| ApiError::Internal(error.to_string()))?;
+    let stable = !history.indexing && history.warning.is_none();
+    let mut response = Json(history).into_response();
+    if stable && let Some(tag) = tag {
+        response.headers_mut().insert(
+            header::ETAG,
+            HeaderValue::from_str(&tag).expect("generated ASCII ETag"),
+        );
+    }
+    Ok(response)
 }
 
 async fn clear_agent_history(

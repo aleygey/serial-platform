@@ -15,6 +15,7 @@ use uuid::Uuid;
 pub struct RunHistory {
     root: PathBuf,
     lock: Arc<Mutex<()>>,
+    revisions: Arc<Mutex<BTreeMap<String, u64>>>,
     pub(crate) indexing: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) warning: Arc<Mutex<Option<String>>>,
 }
@@ -24,6 +25,7 @@ impl RunHistory {
         Self {
             root,
             lock: Arc::new(Mutex::new(())),
+            revisions: Default::default(),
             indexing: Default::default(),
             warning: Default::default(),
         }
@@ -37,6 +39,25 @@ impl RunHistory {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>(),
         )
+    }
+
+    pub(crate) fn stable_revision(&self, port: &str) -> Option<u64> {
+        if self.indexing.load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .warning
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+        {
+            return None;
+        }
+        let revisions = self.revisions.lock().unwrap_or_else(|e| e.into_inner());
+        Some(revisions.get(port).copied().unwrap_or(0))
+    }
+
+    fn changed(&self, port: &str) {
+        let mut revisions = self.revisions.lock().unwrap_or_else(|e| e.into_inner());
+        *revisions.entry(port.to_owned()).or_default() += 1;
     }
 
     pub fn record(&self, event: &TimelineEvent) -> io::Result<()> {
@@ -77,7 +98,9 @@ impl RunHistory {
             hidden: old.as_ref().is_some_and(|old| old.hidden),
             run,
         };
-        write_json(&path, &record)
+        write_json(&path, &record)?;
+        self.changed(&event.port);
+        Ok(())
     }
 
     pub fn list(&self, port: &str, current_epoch: Uuid) -> io::Result<Vec<RunRecord>> {
@@ -203,6 +226,7 @@ impl RunHistory {
             .checked_add(1)
             .ok_or_else(|| io::Error::other("history revision exhausted"))?;
         write_json(&path, &visibility)?;
+        self.changed(port);
         Ok(visibility)
     }
 }
@@ -310,6 +334,30 @@ mod tests {
             RunStatus::Completed,
             "backfill cannot resurrect an ended run"
         );
+    }
+
+    #[test]
+    fn panel_cache_changes_on_persisted_writes_to_that_port() {
+        let root = tempfile::tempdir().unwrap();
+        let history = RunHistory::new(root.path().to_owned());
+        let epoch = Uuid::new_v4();
+        let run = Uuid::new_v4();
+        let start = lifecycle(run, epoch, 1, RunStatus::Active);
+        assert_eq!(history.stable_revision("COM3"), Some(0));
+        history.record(&start).unwrap();
+        history.record(&start).unwrap();
+        assert_eq!(history.stable_revision("COM3"), Some(1));
+        history
+            .record(&lifecycle(run, epoch, 2, RunStatus::Completed))
+            .unwrap();
+        assert_eq!(history.stable_revision("COM3"), Some(2));
+        history.hide("COM3", Some(&[run]), epoch, None).unwrap();
+        assert_eq!(history.stable_revision("COM3"), Some(3));
+        assert_eq!(history.stable_revision("COM4"), Some(0));
+        history
+            .indexing
+            .store(true, std::sync::atomic::Ordering::Release);
+        assert_eq!(history.stable_revision("COM3"), None);
     }
 
     #[test]

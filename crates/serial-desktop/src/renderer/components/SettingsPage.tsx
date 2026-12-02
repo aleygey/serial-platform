@@ -167,6 +167,8 @@ function SerialEditor({
             <PortEndpointField port={selectedPort} ports={allPorts.map(port => ({id:port, name:port}))} onChange={setSelectedPort} />
             <div className="form-field"><span>机型</span><ModelIdentityPicker families={modelFamilies} family={value.modelFamily} name={value.modelName}
               onChange={(modelFamily, modelName) => setValue(current => ({...current, modelFamily, modelName}))} /></div>
+            <OptionField label="交互 Profile" value={value.modelProfile ?? ''} options={[{id:'',name:'通用'}, ...modelProfiles.map(profile => ({id:profile.name,name:profile.name}))]}
+              onChange={id => setValue(current => selectModelProfile(current, id || null, modelProfiles))} />
           </div>
         </section>
         <section className="config-section">
@@ -179,12 +181,10 @@ function SerialEditor({
               onChange={n => updateProfile('stop_bits', n === 1 ? 'one' : 'two')} />
           </div>}
           <MoreFields title="高级通信设置">
-            <div className="field-grid two">
-              {!tcp && <><OptionField label="校验位" value={value.transportProfile.parity} options={[{id:'none',name:'无'},{id:'odd',name:'奇校验'},{id:'even',name:'偶校验'}]} onChange={id => updateProfile('parity', id)} />
-              <OptionField label="流控" value={value.transportProfile.flow_control} options={[{id:'none',name:'无'},{id:'software',name:'软件'},{id:'hardware',name:'硬件'}]} onChange={id => updateProfile('flow_control', id)} /></>}
-              <OptionField label="交互 Profile" value={value.modelProfile ?? ''} options={[{id:'',name:'通用'}, ...modelProfiles.map(profile => ({id:profile.name,name:profile.name}))]}
-                onChange={id => setValue(current => selectModelProfile(current, id || null, modelProfiles))} />
-            </div>
+            {!tcp && <div className="field-grid two">
+              <OptionField label="校验位" value={value.transportProfile.parity} options={[{id:'none',name:'无'},{id:'odd',name:'奇校验'},{id:'even',name:'偶校验'}]} onChange={id => updateProfile('parity', id)} />
+              <OptionField label="流控" value={value.transportProfile.flow_control} options={[{id:'none',name:'无'},{id:'software',name:'软件'},{id:'hardware',name:'硬件'}]} onChange={id => updateProfile('flow_control', id)} />
+            </div>}
             <div className="inline-switches">
               {(tcp ? ['auto_open'] as const : ['dtr','rts','auto_open'] as const).map(key => <label key={key}><input type="checkbox" checked={value.transportProfile[key]} onChange={event => updateProfile(key,event.target.checked)} />{key === 'auto_open' ? '自动打开' : key.toUpperCase()}</label>)}
             </div>
@@ -270,6 +270,10 @@ export function ModelEditor({ profiles, configuredPorts, onSave }: { profiles: M
               onClick={() => { setItems((current) => current.filter((_, index) => index !== selected)); setSelected((current) => Math.max(0, current - 1)) }}
             ><Trash2 size={16} /></button></div>
             <Field label="Profile 名称"><input readOnly={policy.nameReadOnly} title={policy.nameReadOnly ? '已有 Profile 名称是稳定标识' : undefined} value={profile.name} onChange={(event) => update('name', event.target.value)} placeholder="例如 OpenWrt Shell" /></Field>
+            <div className="profile-bindings"><strong>关联串口</strong>
+              {draft.persisted && affectedPorts.length > 0 ? <ul>{affectedPorts.map(port => <li key={port}><code>{port}</code></li>)}</ul>
+                : <span>尚未关联。可在「串口配置」的「交互 Profile」中选择。</span>}
+            </div>
             {validationIssue && <div className="validation-notice" role="alert">{validationIssue}</div>}
             <div className="form-divider" />
             <div className="form-section-title"><div><strong>命令提示符</strong></div></div>
@@ -362,6 +366,7 @@ export function ModelFamilyEditor({ families, configuredPorts, onSave }: { famil
                   <div className="model-name-row" key={index}>
                     <input aria-label={`具体型号 ${index + 1}`} readOnly={bound} value={name} onChange={(event) => update('model_names', family.model_names.map((value, itemIndex) => itemIndex === index ? event.target.value : value))} />
                     <button aria-label={`删除具体型号 ${name}`} disabled={bound} type="button" onClick={() => update('model_names', family.model_names.filter((_, itemIndex) => itemIndex !== index))}><Trash2 size={14} /></button>
+                    {bound && draft?.persisted && <small className="model-port-bindings">关联串口　{boundPorts.join('、')}</small>}
                   </div>
                 )
               })}
