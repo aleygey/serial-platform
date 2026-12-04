@@ -28,6 +28,7 @@ import {
 } from './serial-client'
 import { canTryLocalStartup, selectLocalEndpoint, type DiscoveredSeriald } from './service-command'
 import { SettingsStore } from './settings'
+import { DesktopEventDelivery } from './desktop-event-delivery'
 import {
   recoverConcurrentWinner,
   startAndVerifyService,
@@ -35,7 +36,7 @@ import {
 } from './service-startup'
 
 export class DesktopCoordinator {
-  private readonly emit: (event: DesktopEvent) => void
+  private readonly delivery: DesktopEventDelivery
   private readonly settings = new SettingsStore()
   private readonly service: LocalService
   private preferences?: DesktopPreferences
@@ -47,42 +48,11 @@ export class DesktopCoordinator {
   private qaTheme?: 'dark' | 'light'
 
   constructor(emit: (event: DesktopEvent) => void, qaMode = false, qaTheme?: 'dark' | 'light') {
-    let pending: TimelineEvent[] = []
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let lastBatch = -Infinity
-    const awaitingInput = new Set<string>()
-    const flush = () => {
-      clearTimeout(timer)
-      timer = undefined
-      if (!pending.length) return
-      lastBatch = performance.now()
-      emit({ type: 'timeline-batch', events: pending })
-      pending = []
-    }
-    this.emit = event => {
-      if (event.type === 'timeline') {
-        const entry = event.event
-        const humanWrite = !entry.replay && entry.direction === 'tx' && entry.actor?.kind === 'human'
-        pending.push(entry)
-        if (humanWrite) awaitingInput.add(entry.port)
-        // The terminal displays RX. Give a short reply a chance to share its
-        // input's batch, then deliver it immediately, even during a busy stream.
-        const firstReply = !entry.replay && entry.direction === 'rx' && awaitingInput.delete(entry.port)
-        const remaining = 8 - (performance.now() - lastBatch)
-        if (firstReply || pending.length >= 256) flush()
-        else if (humanWrite && pending.length === 1 && remaining <= 0) timer ??= setTimeout(flush, 8)
-        else if (remaining <= 0) flush()
-        else timer ??= setTimeout(flush, Math.ceil(remaining))
-      } else {
-        if (event.type === 'connection' || event.type === 'snapshot') awaitingInput.clear()
-        flush()
-        emit(event)
-      }
-    }
+    this.delivery = new DesktopEventDelivery(emit)
     this.qaMode = qaMode
     this.qaTheme = qaTheme
     this.service = new LocalService(
-      service => this.emit({ type: 'service', service }),
+      service => this.delivery.publish({ type: 'service', service }),
       message => this.setConnection('starting', message)
     )
   }
@@ -94,10 +64,14 @@ export class DesktopCoordinator {
     return this.initialSnapshot
   }
 
+  setWindowBackgrounded(value: boolean): void {
+    this.delivery.setBackgrounded(value)
+  }
+
   private async initialize(): Promise<DesktopSnapshot> {
     this.preferences = await this.settings.load()
     if (this.qaMode && this.qaTheme) this.preferences = { ...this.preferences, theme: this.qaTheme }
-    this.emit({ type: 'startup-preferences', preferences: this.preferences })
+    this.delivery.publish({ type: 'startup-preferences', preferences: this.preferences })
     if (this.qaMode) return createQaSnapshot(this.preferences)
     return this.connectOrOffline(this.preferences.autoStartLocal)
   }
@@ -106,12 +80,12 @@ export class DesktopCoordinator {
     if (this.qaMode) return createQaSnapshot(this.preferences ?? (await this.settings.load()))
     if (!this.client) {
       const snapshot = await this.connectOrOffline(false)
-      this.emit({ type: 'snapshot', snapshot })
+      this.delivery.publish({ type: 'snapshot', snapshot })
       return snapshot
     }
     const data = await this.client.refresh()
     const snapshot = this.toSnapshot(data)
-    this.emit({ type: 'snapshot', snapshot })
+    this.delivery.publish({ type: 'snapshot', snapshot })
     return snapshot
   }
 
@@ -232,9 +206,9 @@ export class DesktopCoordinator {
       this.client = undefined
       if (this.service.state().owned) await this.service.stop()
       const snapshot = await this.connectOrOffline(preferences.autoStartLocal)
-      this.emit({ type: 'snapshot', snapshot })
+      this.delivery.publish({ type: 'snapshot', snapshot })
     } else {
-      this.emit({ type: 'preferences', preferences: this.preferences })
+      this.delivery.publish({ type: 'preferences', preferences: this.preferences })
     }
   }
 
@@ -251,14 +225,14 @@ export class DesktopCoordinator {
       })().finally(() => { this.initialSnapshot = undefined })
     }
     const snapshot = await this.initialSnapshot
-    this.emit({ type: 'snapshot', snapshot })
+    this.delivery.publish({ type: 'snapshot', snapshot })
     if (snapshot.connection !== 'connected') throw new Error(snapshot.connectionMessage)
   }
 
   async stopLocalService(): Promise<void> {
     if (this.qaMode) return
     if (!this.service.state().owned) {
-      this.emit({ type: 'notice', message: '当前服务不是由 App 启动，未执行停止' })
+      this.delivery.publish({ type: 'notice', message: '当前服务不是由 App 启动，未执行停止' })
       return
     }
     await this.client?.stop()
@@ -270,6 +244,7 @@ export class DesktopCoordinator {
   async shutdown(): Promise<void> {
     await this.client?.stop()
     if (this.service.state().owned) await this.service.stop()
+    this.delivery.flush()
   }
 
   private async connect(startLocal: boolean): Promise<DesktopSnapshot> {
@@ -310,23 +285,23 @@ export class DesktopCoordinator {
   }
 
   private bindClient(client: SerialClient): void {
-    client.on('macro', (execution: MacroExecution) => this.emit({ type: 'macro', execution }))
-    client.on('timeline', (event: TimelineEvent) => this.emit({ type: 'timeline', event }))
+    client.on('macro', (execution: MacroExecution) => this.delivery.publish({ type: 'macro', execution }))
+    client.on('timeline', (event: TimelineEvent) => this.delivery.publish({ type: 'timeline', event }))
     client.on('snapshot', (port?: PortSnapshot) => {
       if (client !== this.client) return
-      if (port) this.emit({ type: 'port-status', port })
+      if (port) this.delivery.publish({ type: 'port-status', port })
       else void this.publishSnapshot()
     })
     client.on('human-history', (history: HumanCommandHistory, singleEntry?: boolean) => {
-      if (client === this.client) this.emit({ type: 'human-history', history, singleEntry })
+      if (client === this.client) this.delivery.publish({ type: 'human-history', history, singleEntry })
     })
     client.on('port-history', (event: Extract<DesktopEvent, { type: 'port-history' }>) => {
-      if (client === this.client) this.emit(event)
+      if (client === this.client) this.delivery.publish(event)
     })
     client.on('connected', () => this.setConnection('connected', '实时连接已建立'))
     client.on('disconnected', () => this.setConnection('reconnecting', '实时连接中断，正在重连…'))
-    client.on('notice', (message: string) => this.emit({ type: 'notice', message }))
-    client.on('error', (error: unknown) => this.emit({ type: 'error', message: errorMessage(error) }))
+    client.on('notice', (message: string) => this.delivery.publish({ type: 'notice', message }))
+    client.on('error', (error: unknown) => this.delivery.publish({ type: 'error', message: errorMessage(error) }))
   }
 
   private async findExistingLocalClient(
@@ -362,7 +337,7 @@ export class DesktopCoordinator {
     if (selection.discovered) {
       this.preferences = { ...(this.preferences ?? (await this.settings.load())), endpoint: selection.endpoint }
       await this.settings.save(this.preferences)
-      this.emit({
+      this.delivery.publish({
         type: 'notice',
         message: `发现当前数据目录的 seriald，已改用 ${selection.endpoint}`
       })
@@ -379,7 +354,7 @@ export class DesktopCoordinator {
       const winner = await recoverConcurrentWinner(error, () => (
         this.findDiscoveredLocalClient(preferred)
       ))
-      this.emit({
+      this.delivery.publish({
         type: 'notice',
         message: `另一启动器已先启动 seriald，App 已连接 ${winner.endpoint}`
       })
@@ -422,13 +397,13 @@ export class DesktopCoordinator {
   private setConnection(state: DesktopSnapshot['connection'], message: string): void {
     this.connection = state
     this.connectionMessage = message
-    this.emit({ type: 'connection', state, message })
+    this.delivery.publish({ type: 'connection', state, message })
   }
 
   private async publishSnapshot(): Promise<void> {
     if (!this.client) return
     const snapshot = this.toSnapshot(this.client.data())
-    this.emit({ type: 'snapshot', snapshot })
+    this.delivery.publish({ type: 'snapshot', snapshot })
   }
 
   private async saveConfiguration(action: () => Promise<void>): Promise<void> {
