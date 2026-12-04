@@ -40,6 +40,12 @@ function createWindow(): void {
       sandbox: true
     }
   })
+  const background = () => coordinator?.setWindowBackgrounded(true)
+  const foreground = () => coordinator?.setWindowBackgrounded(false)
+  window.on('minimize', background)
+  window.on('hide', background)
+  window.on('restore', foreground)
+  window.on('show', foreground)
   window.once('ready-to-show', () => window?.show())
   installWindowControls(window)
   window.webContents.setWindowOpenHandler(({ url }) => {

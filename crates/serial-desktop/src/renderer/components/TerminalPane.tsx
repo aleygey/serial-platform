@@ -98,7 +98,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   useLayoutEffect(() => {
     diagnostics?.committed(events, [configuredPort?.effective_shell_prompt, configuredPort?.effective_uboot_prompt], key => terminalDocument.textFor(key))
   }, [events, diagnostics, terminalDocument, configuredPort?.effective_shell_prompt, configuredPort?.effective_uboot_prompt])
-  const textCache = useRef(new WeakMap<TerminalDocumentChunk, { last: TerminalDocumentChunk; text: string }>())
+  const textCache = useRef(new WeakMap<TerminalDocumentChunk, { last: TerminalDocumentChunk; className?: string; element: React.ReactElement }>())
   const pinned = anchor?.target === target
   const range = pinned ? undefined : findOpen && activeId ? terminalDocument.activeChunkRange : selectedCommand
     ? { first: match?.fromSeq ?? selectedCommand.firstSeq, last: match?.fromSeq ?? selectedCommand.firstSeq } : undefined
@@ -142,11 +142,13 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
         blocks.push(element)
       } else {
         let block = textCache.current.get(first)
-        if (block?.last !== last) {
-          block = { last, text: chunks.slice(i, stop).map(chunk => chunk.text).join('') }
+        if (block?.last !== last || block.className !== className) {
+          const text = chunks.slice(i, stop).map(chunk => chunk.text).join('')
+          const element = <span key={'text:' + first.key} data-first-seq={first.seq} className={className}>{text}</span>
+          block = { last, className, element }
           textCache.current.set(first, block)
         }
-        blocks.push(<span key={'text:' + first.key} data-first-seq={first.seq} className={className}>{block.text}</span>)
+        blocks.push(block.element)
       }
       i = stop
     }
