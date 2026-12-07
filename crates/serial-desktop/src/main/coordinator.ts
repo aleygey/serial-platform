@@ -148,6 +148,16 @@ export class DesktopCoordinator {
     return this.requireClient().commandEvidence(target)
   }
 
+  async listPortMonitors(port: string) {
+    if (this.qaMode) return []
+    return this.requireClient().listPortMonitors(port)
+  }
+
+  async recentMonitorIncidents(port: string, monitorId: string) {
+    if (this.qaMode) return []
+    return this.requireClient().recentMonitorIncidents(port, monitorId)
+  }
+
   async listMacros(query: MacroListQuery) {
     return this.requireClient().listMacros(query)
   }

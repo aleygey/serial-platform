@@ -873,7 +873,24 @@ button.outline-trigger:hover, .command-step:hover { background: var(--surface-ho
   display: flex; gap: 6px; align-items: center; padding: 2px 5px; margin-left: -5px;
 }
 .history-toggle .drawer-chevron { color: var(--text-3); }
-.diagnostic-trigger[aria-expanded='true'] { color: var(--accent); background: var(--accent-soft); }
+.terminal-find-trigger[aria-expanded='true'] { color: var(--accent); background: var(--accent-soft); }
+.port-monitors { flex: none; max-height: 40%; overflow: auto; padding: 8px var(--pane-inset); background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: .8125rem; overflow-wrap: anywhere; }
+.monitor-heading, .monitor-row { display: flex; gap: 8px; align-items: baseline; }
+.monitor-heading { flex-wrap: wrap; }
+.monitor-heading span, .monitor-row small, .monitor-detail, .port-monitors p { color: var(--text-2); }
+.port-monitors p, .monitor-list, .monitor-detail h3 { margin: 6px 0; }
+.port-monitors :is(ul, ol) { list-style: none; padding: 0; }
+.monitor-list > li + li { border-top: 1px solid var(--border); }
+.monitor-row { align-items: center; width: 100%; padding: 5px 0; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
+.monitor-row svg, .monitor-row small { flex: none; }
+.monitor-row small { margin-left: auto; }
+.monitor-row:hover, .monitor-row:focus-visible, .monitor-retry { color: var(--accent); }
+.monitor-detail { padding: 0 0 5px 22px; }
+.monitor-detail ul, .monitor-hits { margin: 0; }
+.monitor-detail h3 { font-size: inherit; font-weight: 600; }
+.monitor-hits time { margin-right: 8px; font-variant-numeric: tabular-nums; }
+.monitor-hits pre { margin: 3px 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font-family: var(--mono); }
+.monitor-retry { padding: 2px 5px; border: 0; background: transparent; cursor: pointer; font: inherit; }
 .input-diagnostics { flex: none; max-height: 40%; overflow: auto; padding: 8px var(--pane-inset); background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: .8125rem; }
 .input-diagnostics header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .input-diagnostics header span, .input-diagnostics small { color: var(--text-2); }

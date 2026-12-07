@@ -27,6 +27,35 @@ import {
 
 const serialBackends: SerialTestBackend[] = []
 
+describe('port monitors', () => {
+  it.each(['COM4', '192.168.1.252:10001', '[2001:db8::1]:10001'])('reads only running monitors attached to %s', async port => {
+    const active = { id: 'm', spec: { port }, status: 'running' }
+    vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+      const url = new URL(input)
+      expect(url.pathname).toBe('/api/v1/monitors')
+      expect(url.searchParams.get('port')).toBe(port)
+      expect(url.searchParams.get('status')).toBe('running')
+      expect(init.method).toBe('GET')
+      return jsonResponse({ monitors: [active, { ...active, status: 'stopped' }, { ...active, spec: { port: 'COM9' } }] })
+    }))
+    expect(await new SerialClient('http://127.0.0.1:3210').listPortMonitors(port)).toEqual([active])
+  })
+
+  it('shows newest incidents first, including acknowledged hits, for this port and job only', async () => {
+    const first = { id: 'first', monitor_id: 'm', port: 'COM4', acked_wall_time_ns: 1 }
+    const last = { ...first, id: 'last' }
+    vi.stubGlobal('fetch', vi.fn(async (input, init) => {
+      const url = new URL(input)
+      expect(url.pathname).toBe('/api/v1/monitors/m/incidents')
+      expect(url.searchParams.get('include_acked')).toBe('true')
+      expect(url.searchParams.get('limit')).toBe('10')
+      expect(init.method).toBe('GET')
+      return jsonResponse({ incidents: [first, last, { ...first, port: 'COM9' }, { ...first, monitor_id: 'other' }] })
+    }))
+    expect(await new SerialClient('http://127.0.0.1:3210').recentMonitorIncidents('COM4', 'm')).toEqual([last, first])
+  })
+})
+
 describe('archived command evidence', () => {
   const target = { port: 'COM6', epoch: 'old-epoch', firstSeq: 2, throughSeq: 4 }
   const raw = (seq: number) => ({ port: 'COM6', daemon_epoch: 'old-epoch', generation: 1, seq, direction: 'rx', kind: 'rx', data: [65, 10] })

@@ -306,6 +306,27 @@ export interface SerialConfigurationDraft {
   modelName?: string | null
 }
 
+export interface MonitorMatcher {
+  kind: 'contains' | 'regex'
+  value: string
+}
+
+export interface PortMonitor {
+  id: string
+  status: 'running' | 'completed' | 'stopped' | 'failed'
+  spec: { port: string; description?: string; matchers: MonitorMatcher[] }
+  incident_count: number
+}
+
+export interface MonitorIncident {
+  id: string
+  monitor_id: string
+  port: string
+  wall_time_start_ns: number
+  preview: string
+  matches: { index: number; matcher: MonitorMatcher }[]
+}
+
 export interface DesktopBridge {
   createSetup(brief: SetupBrief): Promise<SetupRequest>
   readSetup(id: string): Promise<SetupRequest>
@@ -319,6 +340,8 @@ export interface DesktopBridge {
   clearAgentHistory(port: string, ids?: string[]): Promise<AgentHistoryVisibility>
   agentRunEvents(record: AgentRunRecord): Promise<{ events: TimelineEvent[]; limited: boolean }>
   commandEvidence(target: { port: string; epoch: string; firstSeq: number; throughSeq: number }): Promise<TimelineEvent[]>
+  listPortMonitors(port: string): Promise<PortMonitor[]>
+  recentMonitorIncidents(port: string, monitorId: string): Promise<MonitorIncident[]>
   listMacros(query: MacroListQuery): Promise<MacroListResponse>
   saveMacro(definition: MacroSaveRequest): Promise<{ catalog_revision: number; definition: MacroDefinition }>
   runMacro(port: string, spec: MacroRunRequest): Promise<MacroExecution>
