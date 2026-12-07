@@ -11,6 +11,8 @@ import type {
   InputSendTiming,
   HumanCommandHistory,
   AgentHistoryResponse,
+  PortMonitor,
+  MonitorIncident,
   DesktopBridge,
   MacroListQuery,
   MacroListResponse,
@@ -373,6 +375,19 @@ export class SerialClient extends EventEmitter {
     const parameters = new URLSearchParams({ limit: String(bounded) })
     if (query) parameters.set(contains ? 'contains' : 'prefix', query)
     return this.get<HumanCommandHistory>(`/api/v1/history/commands?${parameters}`)
+  }
+
+  async listPortMonitors(port: string): Promise<PortMonitor[]> {
+    const query = new URLSearchParams({ port, status: 'running' })
+    const { monitors } = await this.get<{ monitors: PortMonitor[] }>(`/api/v1/monitors?${query}`)
+    return monitors.filter(monitor => monitor.spec.port === port && monitor.status === 'running')
+  }
+
+  async recentMonitorIncidents(port: string, monitorId: string): Promise<MonitorIncident[]> {
+    const { incidents } = await this.get<{ incidents: MonitorIncident[] }>(
+      `/api/v1/monitors/${encodeURIComponent(monitorId)}/incidents?include_acked=true&limit=10`
+    )
+    return incidents.filter(hit => hit.port === port && hit.monitor_id === monitorId).reverse()
   }
 
   async agentHistory(port: string, ifNoneMatch?: string): ReturnType<DesktopBridge['agentHistory']> {

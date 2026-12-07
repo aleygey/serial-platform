@@ -104,6 +104,8 @@ function installIpc(): void {
   ipcMain.handle('serial:clear-agent-history', (_event, port: string, ids?: string[]) => coordinator!.clearAgentHistory(port, ids))
   ipcMain.handle('serial:agent-run-events', (_event, record: import('../shared/contracts').AgentRunRecord) => coordinator!.agentRunEvents(record))
   ipcMain.handle('serial:command-evidence', (_event, target: Parameters<import('../shared/contracts').DesktopBridge['commandEvidence']>[0]) => coordinator!.commandEvidence(target))
+  ipcMain.handle('serial:port-monitors', (_event, port: string) => coordinator!.listPortMonitors(port))
+  ipcMain.handle('serial:monitor-incidents', (_event, port: string, monitorId: string) => coordinator!.recentMonitorIncidents(port, monitorId))
   ipcMain.handle('serial:macro-list', (_event, query: MacroListQuery) => coordinator!.listMacros(query))
   ipcMain.handle('serial:macro-save', (_event, definition: MacroSaveRequest) => coordinator!.saveMacro(definition))
   ipcMain.handle('serial:macro-run', (_event, port: string, spec: MacroRunRequest) => coordinator!.runMacro(port, spec))

@@ -1,5 +1,5 @@
-import { ArrowDown, ChevronDown, ChevronUp, Search, X } from 'lucide-react'
-import { Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Activity, ArrowDown, ChevronDown, ChevronUp, Radar, Search, X } from 'lucide-react'
+import { Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PortSnapshot, TimelineEvent } from '../../shared/contracts'
 import type { InputDiagnostics } from '../lib/input-diagnostics'
 import type { AgentCommand, MatchRange } from '../lib/history'
@@ -20,6 +20,8 @@ interface Props {
   ref?: React.Ref<TerminalPaneHandle>
   diagnostics?: InputDiagnostics
   diagnosticPanel?: React.ReactNode
+  onToggleDiagnostics?: () => void
+  monitorPanel?: React.ReactNode
   commands?: AgentCommand[]
   currentCommand?: AgentCommand
   heading?: React.ReactNode
@@ -40,7 +42,7 @@ const DETAIL_BLOCK = 16
 const NO_COMMANDS: AgentCommand[] = []
 const NO_FIND_HITS: readonly TerminalFindHit[] = Object.freeze([])
 
-export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagnosticPanel, commands = NO_COMMANDS, currentCommand, heading, actions, paused, active = true, configuredPort, events, selectedCommand, match, onClearCommand }: Props): React.JSX.Element {
+export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagnosticPanel, onToggleDiagnostics, monitorPanel, commands = NO_COMMANDS, currentCommand, heading, actions, paused, active = true, configuredPort, events, selectedCommand, match, onClearCommand }: Props): React.JSX.Element {
   const reduced = useReducedMotion()
   const scrollRef = useRef<HTMLDivElement>(null)
   const findInputRef = useRef<HTMLInputElement>(null)
@@ -53,7 +55,11 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   const [follow, setFollow] = useState(true)
   const scrollMode = useRef<'live' | 'reading' | 'inspecting'>('live')
   const lastLiveTop = useRef(0)
-  const [findOpen, setFindOpen] = useState(false)
+  const [tool, setTool] = useState<'find' | 'monitor'>()
+  const findOpen = tool === 'find'
+  const monitorOpen = tool === 'monitor'
+  const monitorId = useId()
+  const monitorTrigger = useRef<HTMLButtonElement>(null)
   const [search, setSearch] = useState('')
   const [, setNavigationRevision] = useState(0)
   const initialStream = useRef({ epoch: configuredPort?.daemon_epoch, seq: events.at(-1)?.seq ?? 0 })
@@ -83,7 +89,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
     scrollMode.current = 'live'
     scrollAnchor.current = null
     setAnchor(undefined)
-    setFindOpen(false)
+    if (findOpen) setTool(undefined)
     if (selectedCommand) onClearCommand()
     setFollow(true)
     // The pending manual scroll and this return can share a React commit.
@@ -204,7 +210,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
     if (!findOpen) {
       const active = document.activeElement
       previousFocusRef.current = active instanceof HTMLElement ? active : null
-      setFindOpen(true)
+      setTool('find')
     }
     if (terminalDocument.activeId) inspect()
     requestAnimationFrame(() => {
@@ -214,7 +220,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   }, [findOpen, terminalDocument, inspect])
 
   const closeFind = useCallback((): void => {
-    setFindOpen(false)
+    setTool(undefined)
     if (scrollMode.current === 'inspecting' && !selectedCommand) scrollMode.current = 'reading'
     const previous = previousFocusRef.current
     requestAnimationFrame(() => {
@@ -319,11 +325,15 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
       if (event.key === 'Escape' && findOpen) {
         event.preventDefault()
         closeFind()
+      } else if (event.key === 'Escape' && monitorOpen) {
+        event.preventDefault()
+        setTool(undefined)
+        monitorTrigger.current?.focus({ preventScroll: true })
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [active, closeFind, findOpen, navigate, openFind, search])
+  }, [active, closeFind, findOpen, monitorOpen, navigate, openFind, search])
 
   return (
     <section className="terminal-pane">
@@ -331,10 +341,20 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
         {heading ?? <strong>{configuredPort?.config.model_name || '未配置机型'}</strong>}
         <div className="channel-tools">
           <button className="terminal-find-trigger" type="button" aria-label="在串口输出中查找" aria-keyshortcuts="Control+f Meta+f" title="查找 (⌘/Ctrl+F)" onClick={openFind}><Search size={15} /></button>
+          {onToggleDiagnostics && <button className="terminal-find-trigger diagnostic-trigger" type="button" aria-label="输入诊断" title="输入诊断"
+            aria-expanded={!!diagnostics && !monitorOpen} onClick={() => {
+              if (monitorOpen) setTool(undefined)
+              if (!monitorOpen || !diagnostics) onToggleDiagnostics()
+            }}><Activity size={15} aria-hidden /></button>}
+          {monitorPanel && <button className="terminal-find-trigger" type="button" ref={monitorTrigger} aria-label="串口监控" title="查看当前串口的监控"
+            aria-expanded={monitorOpen} aria-controls={monitorOpen ? monitorId : undefined} onClick={() => {
+              if (findOpen && scrollMode.current === 'inspecting' && !selectedCommand) scrollMode.current = 'reading'
+              setTool(monitorOpen ? undefined : 'monitor')
+            }}><Radar size={15} aria-hidden /></button>}
           {actions}
         </div>
       </header>
-      {diagnosticPanel}
+      {monitorOpen ? <div className="port-monitors" id={monitorId}>{monitorPanel}</div> : diagnosticPanel}
       {findOpen && (
         <TerminalFindWidget
           current={current}

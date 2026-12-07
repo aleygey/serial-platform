@@ -123,6 +123,39 @@ async function screenshot(name) {
   writeFileSync(join(path, name), (await window.capturePage()).toPNG())
 }
 
+async function checkPortMonitors() {
+  const local = '[data-port="COM6"]', other = '[data-port="COM7"]'
+  const trigger = ' .channel-tools button[aria-label="串口监控"]'
+  await js(`window.qaMonitorReads = []; window.qaHitReads = [];
+    window.serial.listPortMonitors = async port => {
+      window.qaMonitorReads.push(port);
+      return port === 'COM6' ? [{id:'qa-monitor',status:'running',spec:{port,description:'看门狗复位',matchers:[{kind:'contains',value:'watchdog'}]},incident_count:1}] : [];
+    };
+    window.serial.recentMonitorIncidents = async (port, id) => {
+      window.qaHitReads.push([port,id]);
+      return [{id:'first',monitor_id:id,port,wall_time_start_ns:1000000000,preview:'watchdog reset',matches:[{index:0,matcher:{kind:'contains',value:'watchdog'}}]}];
+    }; void 0`)
+  await clickAt(local + trigger)
+  await until(`document.querySelector('${local} .monitor-row')?.textContent.includes('看门狗复位')`)
+  assert.ok((await js('window.qaMonitorReads')).every(port => port === 'COM6'))
+  assert.deepEqual(await js('window.qaHitReads'), [])
+  await clickAt(other + trigger)
+  await until(`document.querySelector('${other} .port-monitors')?.textContent.includes('没有运行中的监控')`)
+  await clickAt(local + ' .monitor-row')
+  await until(`document.querySelector('${local} .monitor-hits pre')?.textContent === 'watchdog reset'`)
+  assert.deepEqual(await js('window.qaHitReads.at(-1)'), ['COM6', 'qa-monitor'])
+  assert.equal(await js(`!!document.querySelector('.command-history-dock .monitor-list, ${other} .monitor-hits')`), false)
+  await key('Escape')
+  await until(`!document.querySelector('${local} .port-monitors') && document.activeElement.matches('${local + trigger}')`)
+  await clickAt(other + ' .channel-tools [aria-label="在串口输出中查找"]')
+  await until(`!document.querySelector('.port-monitors') && !!document.querySelector('${other} [role="search"]')`)
+  await key('Escape')
+  const before = await js('window.qaMonitorReads.length')
+  await js("document.dispatchEvent(new Event('visibilitychange'))")
+  if (process.argv.includes('--port-monitors')) await pause(5300)
+  assert.equal(await js('window.qaMonitorReads.length'), before)
+}
+
 async function checkModelSelection() {
   await clickAt('[aria-label="切换 COM6 机型"]')
   await until(`document.querySelector('.picker-level')?.textContent.includes('具体型号')`)
@@ -311,6 +344,14 @@ app.whenReady().then(async () => {
     app.exit(0)
     return
   }
+  if (process.argv.includes('--port-monitors')) {
+    await dragFromRail('COM7')
+    await until(`document.querySelectorAll('.port-console').length === 2`)
+    await checkPortMonitors()
+    process.stdout.write('PASS: independent port monitor panels, on-demand incidents and no polling after close\n')
+    app.exit(0)
+    return
+  }
   if (process.argv.includes('--window-controls')) {
     await checkNativeTitleBar()
     app.exit(0)
@@ -377,6 +418,7 @@ app.whenReady().then(async () => {
   await dragFromRail('COM7')
   await checkDividerPreview()
   await until(`document.querySelectorAll('.port-console').length === 2`)
+  await checkPortMonitors()
   await fill('version', 7, 7, 'COM6')
   await fill('uptime', 6, 6, 'COM7')
   await until(`document.querySelector('[data-port="COM7"] .live-command')?.dataset.tone === 'working'`)

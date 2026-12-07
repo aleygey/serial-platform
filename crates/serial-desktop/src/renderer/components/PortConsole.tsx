@@ -1,4 +1,4 @@
-import { Activity, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { PortDragHandle, usePortPointerDrag, type PortDragController } from './PortDrag'
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
@@ -13,6 +13,7 @@ import { AgentDock } from './AgentDock'
 import { AgentHistory, macroExecutionLabel, type AgentHistoryView } from './AgentHistory'
 import { InputDiagnostics } from '../lib/input-diagnostics'
 import { InputDiagnosticPanel } from './InputDiagnosticPanel'
+import { PortMonitorPanel } from './PortMonitorPanel'
 import { TerminalPane, type TerminalPaneHandle } from './TerminalPane'
 import { message, withToast, submitHumanCommand, type SetToast } from '../lib/feedback'
 
@@ -234,6 +235,9 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
     <div className="console-stack channel-body">
       <TerminalPane ref={terminal} diagnostics={diagnostics}
         diagnosticPanel={diagnostics && <InputDiagnosticPanel recorder={diagnostics} port={selectedPort} historyCount={events.length} />}
+        onToggleDiagnostics={() => setDiagnostics(current => current ? undefined : new InputDiagnostics())}
+        monitorPanel={connected ? <PortMonitorPanel key={JSON.stringify([serverId, configuredPort?.daemon_epoch, selectedPort])} port={selectedPort} />
+          : <p role="status">后端未连接，无法读取 {selectedPort} 的监控。</p>}
         paused={paused} active={active} configuredPort={configuredPort} events={displayedEvents} commands={commands} currentCommand={currentCommand}
         heading={<div className="channel-name" {...headingDrag}>
           <ModelIdentityPicker label={`切换 ${selectedPort} 机型`} families={modelFamilies} family={configuredPort?.config.model_family}
@@ -253,9 +257,7 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
               moveTo(panels[index + direction])
             }}>{selectedPort}</PortDragHandle> : selectedPort}</h2>
         </div>}
-        actions={<><button className="terminal-find-trigger diagnostic-trigger" type="button" aria-label="输入诊断" aria-expanded={!!diagnostics}
-          title="输入诊断" onClick={() => setDiagnostics(current => current ? undefined : new InputDiagnostics())}><Activity size={15} aria-hidden /></button>
-          <button className="channel-close" type="button" aria-label={`关闭 ${selectedPort} 分栏`} title="关闭分栏" onClick={() => onClose(selectedPort)}><X size={15} /></button></>}
+        actions={<button className="channel-close" type="button" aria-label={`关闭 ${selectedPort} 分栏`} title="关闭分栏" onClick={() => onClose(selectedPort)}><X size={15} /></button>}
         selectedCommand={currentSelectedCommand} match={match} onClearCommand={clearCommand} />
     </div>
     <section className="command-history-dock" aria-label={selectedPort + ' 执行历史'}>

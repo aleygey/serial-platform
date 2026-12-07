@@ -89,6 +89,8 @@ export function installQaBridge(): boolean {
     },
     agentRunEvents: async record => ({ events: (snapshot.events[record.port] ?? []).filter(e => e.daemon_epoch === record.epoch && e.seq >= record.run.start_seq && e.seq <= record.through_seq), limited: false }),
     commandEvidence: async target => (snapshot.events[target.port] ?? []).filter(e => e.daemon_epoch === target.epoch && e.seq >= target.firstSeq && e.seq <= target.throughSeq),
+    listPortMonitors: async () => [],
+    recentMonitorIncidents: async () => [],
     bootstrap: async () => snapshot,
     refresh: async () => { publish(); return snapshot },
     sendCommand: async (port, command) => {
