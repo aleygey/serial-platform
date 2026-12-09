@@ -816,7 +816,7 @@ app.whenReady().then(async () => {
   await js(`[...document.querySelectorAll('.window-bar button')].find(b => b.textContent === '控制台').click()`)
   await until(`document.querySelectorAll('.action-trigger').length === 3`)
   assert.deepEqual(await js(`[...document.querySelectorAll('.action-trigger')].map(b => b.getAttribute('aria-expanded'))`), ['true', 'false', 'false'])
-  // Remount after the live buffer has moved past the Run. The same open
+  // Return after the live buffer has moved past the Run. The same open
   // branches and named result must also work with events read from disk.
   await js(`(async () => {
     const state = await window.serial.bootstrap(), events = state.events.COM7
@@ -833,7 +833,7 @@ app.whenReady().then(async () => {
   await js(`[...document.querySelectorAll('.window-bar button')].find(b => b.textContent === '宏').click()`)
   await until(`!!document.querySelector('.macro-page')`)
   await js(`[...document.querySelectorAll('.window-bar button')].find(b => b.textContent === '控制台').click()`)
-  await until(`document.querySelector('.history-toggle').textContent === '读取传感器状态已完成' && document.querySelectorAll('.action-trigger').length === 3`)
+  await until(`window.archiveReads === 1 && document.querySelector('.history-toggle').textContent === '读取传感器状态已完成' && document.querySelectorAll('.action-trigger').length === 3`)
   assert.equal(await js('window.archiveReads'), 1)
   assert.deepEqual(await js(`[...document.querySelectorAll('.action-trigger')].map(b => b.getAttribute('aria-expanded'))`), ['true', 'false', 'false'])
   assert.equal(await js("document.querySelector('.macro-summary strong').textContent"), '采样温湿度')

@@ -41,7 +41,6 @@ interface Props {
 const WINDOW_CHUNKS = 320
 const TEXT_BLOCK = 128
 const DETAIL_BLOCK = 16
-const LIVE_WINDOW_EVENTS = 2048
 
 const NO_COMMANDS: AgentCommand[] = []
 const NO_FIND_HITS: readonly TerminalFindHit[] = Object.freeze([])
@@ -106,15 +105,8 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   }
   const [search, setSearch] = useState('')
   const [anchor, setAnchor] = useState<{ seq?: number; target: string }>()
-  const floor = events[Math.max(0, events.length - LIVE_WINDOW_EVENTS)]?.seq ?? 1
-  const firstVisible = findOpen || selectedCommand ? 0 :
-    Math.floor(Math.min(floor, (anchor?.seq ?? Infinity) - WINDOW_CHUNKS) / TEXT_BLOCK) * TEXT_BLOCK
-  const liveWindow = useMemo(() => {
-    const offset = indexAtOrAfterSeq(events, firstVisible)
-    return offset ? events.slice(offset) : events
-  }, [events, firstVisible])
-  const lastPresented = useRef(liveWindow)
-  if (!journal) lastPresented.current = liveWindow
+  const lastPresented = useRef(events)
+  if (!journal) lastPresented.current = events
   const documentEvents = lastPresented.current
   terminalDocument.search(findOpen ? search : '')
   terminalDocument.sync(documentEvents)
@@ -219,6 +211,11 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   }
 
   function rememberViewport(view: HTMLElement) {
+    if (view.scrollTop <= 1 && chunks[0]) {
+      if (!pinned || anchor.seq !== chunks[0].seq) setAnchor({seq: chunks[0].seq, target})
+      scrollAnchor.current = null
+      return
+    }
     const box = view.getBoundingClientRect()
     // Use a real text position: one compact span can wrap across many screens.
     const range = document.caretRangeFromPoint(box.left + view.clientWidth / 2, box.top + 4)

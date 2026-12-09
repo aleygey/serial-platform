@@ -22,10 +22,14 @@ export class TerminalLine {
   }
 
   write(raw: string): { remove: number; text: string } {
-    if (this.control === 'text' && this.cursor === this.line.length && !/[\x00-\x08\x0a-\x1f\x7f-\x9f]/.test(raw)) {
-      this.line += raw
-      this.cursor += raw.length
-      return { remove: 0, text: raw }
+    if (this.control === 'text' && this.cursor === this.line.length && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)/.test(raw)) {
+      // Ordinary log packets only append text and complete lines. The caller
+      // already owns the printed prefix, so keep only the unfinished line here.
+      const text = raw.includes('\r') ? raw.replaceAll('\r\n', '\n') : raw
+      const newline = text.lastIndexOf('\n')
+      this.line = newline < 0 ? this.line + text : text.slice(newline + 1)
+      this.cursor = this.line.length
+      return { remove: 0, text }
     }
     const originalLength = this.line.length
     let unchanged = originalLength

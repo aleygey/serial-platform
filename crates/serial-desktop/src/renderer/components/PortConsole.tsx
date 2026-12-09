@@ -80,6 +80,7 @@ export const PortConsole = memo(function PortConsole({ events: incoming = EMPTY_
   const [commandEvidence, setCommandEvidence] = useState<{ key: string; events: TimelineEvent[] }>()
   const evidenceLoad = useRef(0)
   const historyContext = useRef('')
+  const historyEtag = useRef<string>(undefined)
   const historyLoad = useRef(new Map<string, { epoch: string; through: number }>())
   const clearCommand = useCallback(() => {
     evidenceLoad.current++
@@ -87,29 +88,33 @@ export const PortConsole = memo(function PortConsole({ events: incoming = EMPTY_
     setSelectedCommand(undefined)
   }, [])
   useEffect(() => {
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let etag: string | undefined
     const context = `${serverId ?? ''}:${selectedPort ?? ''}`
     historyContext.current = context
+    historyEtag.current = undefined
     setAgentArchive(undefined)
     setAgentArchiveEvents({})
     setCommandEvidence(undefined)
     evidenceLoad.current++
+    return () => { historyContext.current = ''; evidenceLoad.current++; historyLoad.current.clear() }
+  }, [selectedPort, serverId])
+  useEffect(() => {
+    if (!visible) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async (): Promise<void> => {
       if (!selectedPort) return
       try {
-        const history = await window.serial.agentHistory(selectedPort, etag)
+        const history = await window.serial.agentHistory(selectedPort, historyEtag.current)
         if (!cancelled && history && history.server_id === serverId) {
-          etag = history.etag
+          historyEtag.current = history.etag
           setAgentArchive((current) => current && current.visibility.revision > history.visibility.revision ? current : history)
         }
       } catch { /* Live console remains usable when an older daemon has no panel index. */ }
       if (!cancelled) timer = setTimeout(() => void refresh(), 5000)
     }
     void refresh()
-    return () => { cancelled = true; historyContext.current = ''; evidenceLoad.current++; historyLoad.current.clear(); if (timer) clearTimeout(timer) }
-  }, [selectedPort, serverId])
+    return () => { cancelled = true; if (timer) clearTimeout(timer) }
+  }, [selectedPort, serverId, visible])
 
   const liveEvents = useRef(events)
   liveEvents.current = events
@@ -269,7 +274,7 @@ export const PortConsole = memo(function PortConsole({ events: incoming = EMPTY_
     <section className="command-history-dock" aria-label={selectedPort + ' 执行历史'}>
       <div id={historyId} className="history-drawer" data-animate={animateDrawer || undefined} data-open={!!historyOpen} inert={!historyOpen} aria-hidden={!historyOpen}>
         <div className="history-drawer-clip">
-          {(historyOpen || drawerPreference !== undefined) && <AgentHistory view={historyView} visible={historyOpen} items={history} paused={paused} activeRunId={runId} currentActionId={currentStep?.actionId} currentCommand={currentCommand}
+          {(historyOpen || drawerPreference !== undefined) && <AgentHistory view={historyView} visible={historyOpen && visible} items={history} paused={paused || !visible} activeRunId={runId} currentActionId={currentStep?.actionId} currentCommand={currentCommand}
           selectedCommand={currentSelectedCommand} onSelect={selectCommand} onCollapse={collapseHistory}
           onExpandRun={loadRun}
           onClear={clearHistory} />}
