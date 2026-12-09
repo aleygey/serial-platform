@@ -21,7 +21,12 @@ export class DesktopEventDelivery {
   setBackgrounded(value: boolean): void {
     if (this.backgrounded === value) return
     this.backgrounded = value
-    if (!value) this.flush()
+    if (!value && this.pending.length) {
+      // Let the native focus/restore reach the editor before passive log IPC.
+      // A write, its first reply or a state change can still flush immediately.
+      clearTimeout(this.timer)
+      this.timer = setTimeout(() => this.flush(), 16)
+    }
   }
 
   publish(event: DesktopEvent): void {

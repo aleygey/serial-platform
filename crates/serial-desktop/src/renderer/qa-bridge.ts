@@ -89,6 +89,14 @@ export function installQaBridge(): boolean {
     },
     agentRunEvents: async record => ({ events: (snapshot.events[record.port] ?? []).filter(e => e.daemon_epoch === record.epoch && e.seq >= record.run.start_seq && e.seq <= record.through_seq), limited: false }),
     commandEvidence: async target => (snapshot.events[target.port] ?? []).filter(e => e.daemon_epoch === target.epoch && e.seq >= target.firstSeq && e.seq <= target.throughSeq),
+    readJournal: async ({port, epoch, seq, direction}) => {
+      const all = (snapshot.events[port] ?? []).filter(e => e.daemon_epoch === epoch)
+      const events = direction === 'older' ? all.filter(e => e.seq < seq).slice(-128)
+        : all.filter(e => e.seq >= (direction === 'newer' ? seq + 1 : Math.max(1, seq - 24))).slice(0, 128)
+      if (!events.length) throw Error('已到保留日志的边界')
+      const first = events[0].seq, last = events.at(-1)!.seq
+      return { epoch, events, first, last, gaps: [], older: first > all[0].seq, newer: last < all.at(-1)!.seq, catalogTruncated: false }
+    },
     listPortMonitors: async () => [],
     recentMonitorIncidents: async () => [],
     bootstrap: async () => snapshot,

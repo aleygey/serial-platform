@@ -40,6 +40,7 @@ import {
   type WireControl
 } from './protocol'
 import { InputTraceTracker } from './input-traces'
+import { readJournalPage } from './journal-page'
 import { ReconnectLoop } from './reconnect-loop'
 import { isApprovalActionable } from '../shared/run-start'
 
@@ -388,6 +389,10 @@ export class SerialClient extends EventEmitter {
       `/api/v1/monitors/${encodeURIComponent(monitorId)}/incidents?include_acked=true&limit=10`
     )
     return incidents.filter(hit => hit.port === port && hit.monitor_id === monitorId).reverse()
+  }
+
+  readJournal(request: import('../shared/contracts').JournalRequest) {
+    return readJournalPage(request, this.events.get(request.port) ?? [], this.status?.ports.find(p => p.config.port === request.port)?.daemon_epoch, path => this.get(path))
   }
 
   async agentHistory(port: string, ifNoneMatch?: string): ReturnType<DesktopBridge['agentHistory']> {

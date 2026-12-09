@@ -20538,6 +20538,7 @@ mod tests {
             daemon_epoch: epoch,
             seq_start,
             seq_end,
+            first_match_bytes: None,
             wall_time_start_ns: 100,
             wall_time_end_ns: 200,
             severity: serial_protocol::MonitorSeverity::Warning,

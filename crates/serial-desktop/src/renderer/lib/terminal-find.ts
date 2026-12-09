@@ -27,7 +27,6 @@ export interface TerminalDocumentChunk {
   text: string
   absoluteStart: number
   absoluteEnd: number
-  decorations: TerminalDecoration[]
 }
 
 export interface TerminalFindMatch {
@@ -316,7 +315,7 @@ export class TerminalDocumentIndex {
         this.chunksByKey.delete(tail.key)
         if (tail.absoluteStart < this.nextAbsolute) {
           const prefix = tail.text.slice(0, this.nextAbsolute - tail.absoluteStart)
-          const kept = { ...tail, text: prefix, absoluteEnd: this.nextAbsolute, decorations: terminalDecorations(prefix) }
+          const kept = { ...tail, text: prefix, absoluteEnd: this.nextAbsolute }
           this.chunksValue.push(kept)
           this.chunksByKey.set(kept.key, kept)
           break
@@ -336,8 +335,7 @@ export class TerminalDocumentIndex {
       streamOffsetEnd: event.stream_offset_end ?? undefined,
       text,
       absoluteStart,
-      absoluteEnd: this.nextAbsolute,
-      decorations: terminalDecorations(text)
+      absoluteEnd: this.nextAbsolute
     }
     this.chunksValue.push(chunk)
     this.chunksByKey.set(chunk.key, chunk)
@@ -598,7 +596,7 @@ export function sanitizeTerminalText(text: string): string {
   return new TerminalLine().write(text).text
 }
 
-function terminalDecorations(text: string): TerminalDecoration[] {
+export function terminalDecorations(text: string): TerminalDecoration[] {
   const decorations: TerminalDecoration[] = []
   for (const match of text.matchAll(SEMANTIC_PATTERN)) {
     const value = match[0]

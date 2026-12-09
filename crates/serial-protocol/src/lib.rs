@@ -1791,6 +1791,10 @@ pub struct MonitorIncident {
     pub daemon_epoch: Uuid,
     pub seq_start: u64,
     pub seq_end: u64,
+    /// Half-open byte offsets of the first match within the RX packet at
+    /// seq_start. A match continuing into later packets ends at this packet's edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_match_bytes: Option<[usize; 2]>,
     pub wall_time_start_ns: i64,
     pub wall_time_end_ns: i64,
     pub severity: MonitorSeverity,

@@ -76,22 +76,82 @@ impl AgentTools {
             .context("macro catalog lookup timed out")?
     }
 
-    /// Keep the Run grant small enough for hosts that truncate tool output.
-    pub(super) async fn run_macro_index(&self) -> Value {
-        let Ok(page) = self.shared_macros(5).await else {
+    /// A small, fresh index for tool discovery and for the selected device's Run.
+    pub(crate) async fn discovery_macros(&self, slot: Option<&SlotSnapshot>) -> Value {
+        let read = async {
+            let mut page = self
+                .api
+                .macros(&MacroListQuery {
+                    limit: Some(if slot.is_some() { 100 } else { 12 }),
+                    ..Default::default()
+                })
+                .await?;
+            let mut offset = 0;
+            while let (Some(_), Some(next)) = (slot, page.next_offset) {
+                anyhow::ensure!(
+                    next > offset && next < page.total,
+                    "invalid macro catalog cursor"
+                );
+                let more = self
+                    .api
+                    .macros(&MacroListQuery {
+                        offset: Some(next),
+                        limit: Some(100),
+                        ..Default::default()
+                    })
+                    .await?;
+                anyhow::ensure!(
+                    more.catalog_revision == page.catalog_revision,
+                    "macro catalog changed during lookup"
+                );
+                offset = next;
+                page.macros.extend(more.macros);
+                page.next_offset = more.next_offset;
+            }
+            Ok::<_, anyhow::Error>(page)
+        };
+        let Ok(Ok(page)) = tokio::time::timeout(Duration::from_millis(750), read).await else {
             return json!({"available":false,"next":"macro_list"});
         };
+        let mut candidates = Vec::new();
+        for item in page.macros.into_iter().filter(|item| item.shared) {
+            let rank = match (slot, &item.applies_to) {
+                (Some(slot), Some(rule)) => {
+                    if slot.config.model_family.as_deref() != Some(&rule.model_family) {
+                        continue;
+                    }
+                    if rule.model_names.is_empty() {
+                        1
+                    } else if slot
+                        .config
+                        .model_name
+                        .as_ref()
+                        .is_some_and(|name| rule.model_names.contains(name))
+                    {
+                        0
+                    } else {
+                        continue;
+                    }
+                }
+                _ => 2,
+            };
+            candidates.push((rank, item));
+        }
+        candidates.sort_by_key(|(rank, _)| *rank);
         let mut entries = Vec::new();
         let mut bytes = 0;
-        for item in page.macros.into_iter().filter(|item| item.shared) {
-            let entry = json!({"id":item.id,"name":item.name,"revision":item.revision});
+        let relevant = candidates.len();
+        for (_, item) in candidates.into_iter().take(12) {
+            let entry = json!({"id":item.id,"name":short_text(&item.name,64),"description":short_text(&item.description,120),"revision":item.revision});
             let size = entry.to_string().len() + 1;
-            if bytes + size <= 360 {
-                bytes += size;
-                entries.push(entry);
+            if bytes + size > 3200 {
+                break;
             }
+            bytes += size;
+            entries.push(entry);
         }
-        json!({"available":true,"total":page.total,"truncated":entries.len() < page.total,"macros":entries,"next":"macro_list"})
+        json!({"available":true,"total":page.total,"truncated":entries.len() < relevant || page.next_offset.is_some(),
+            "macros":entries,"next":"macro_list","usage":"Prefer a matching shared macro. Inspect macro_list(id), then use macro_run with its revision, arguments and your run_handle. Search macro_list(query) for more."})
     }
 
     /// Small and fail-soft: an unavailable catalog never hides a successful Run
@@ -102,7 +162,11 @@ impl AgentTools {
                 let mut summaries = Vec::new();
                 let mut bytes = 0;
                 for item in catalog.macros.into_iter().filter(|item| item.shared) {
-                    let summary = json!({"id":item.id,"name":item.name,"description":item.description,"revision":item.revision,"parameters":item.parameters,"applies_to":item.applies_to});
+                    let mut summary = json!({"id":item.id,"name":item.name,"description":short_text(&item.description,240),"revision":item.revision,"parameters":item.parameters,"applies_to":item.applies_to});
+                    if summary.to_string().len() > 2000 {
+                        summary.as_object_mut().unwrap().remove("parameters");
+                        summary["details"] = json!("macro_list(id)");
+                    }
                     bytes += summary.to_string().len();
                     if bytes > 8_000 {
                         break;
@@ -361,6 +425,18 @@ impl AgentTools {
         self.attach_recent_context("macro_run", &mut output).await;
         Ok(output)
     }
+}
+
+fn short_text(text: &str, maximum: usize) -> String {
+    let mut characters = text
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c });
+    let mut value: String = characters.by_ref().take(maximum).collect();
+    if characters.next().is_some() {
+        value.push('…');
+    }
+    value
 }
 
 fn cancellation_requested(cancel: &mut Option<oneshot::Receiver<()>>) -> bool {

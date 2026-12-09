@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { PortDragHandle, usePortPointerDrag, type PortDragController } from './PortDrag'
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { AgentHistoryResponse, DesktopSnapshot, MacroExecution, PortSnapshot, TimelineEvent } from '../../shared/contracts'
 import { createHistorySelector, locateCommandOutput, mergeAgentHistory, type AgentCommand } from '../lib/history'
 import { lastRunOutcome, portActivity } from '../lib/console-workspace'
@@ -30,6 +30,7 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
   session: PortInput
   historyView: AgentHistoryView
   humanHistory: string[]
+  visible?: boolean
   hasOlderHistory: boolean
   onFocus: (port: string) => void
   dragController: PortDragController
@@ -40,8 +41,20 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
   setToast: SetToast
 }
 
-export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, configuredPort, serverId, actor, connected, modelFamilies, configRevision,
+export const PortConsole = memo(function PortConsole({ events: incoming = EMPTY_EVENTS, visible = true, configuredPort, serverId, actor, connected, modelFamilies, configRevision,
   colors, selectedPort, active, split, session, historyView, humanHistory, hasOlderHistory, onFocus, onClose, onReorder, dragController, swapTarget, animateEntry, setToast }: Props): React.JSX.Element {
+  const presented = useRef(incoming)
+  const [showLive, setShowLive] = useState(visible)
+  useEffect(() => {
+    if (!visible) { setShowLive(false); return }
+    // Give the restored window its first input frame. New RX cannot postpone this
+    // deadline, even when two full scrollbacks take longer to lay out than one batch.
+    const timer = window.setTimeout(() => setShowLive(true), 32)
+    return () => window.clearTimeout(timer)
+  }, [visible])
+  const events = (visible && showLive) || presented.current[0]?.daemon_epoch !== incoming[0]?.daemon_epoch
+    ? incoming : presented.current
+  useLayoutEffect(() => { presented.current = events }, [events])
   const headingDrag = usePortPointerDrag(selectedPort, split ? dragController : undefined)
   const [animateDrawer, setAnimateDrawer] = useState(false)
   const [drawerPreference, setDrawerPreference] = useState(historyView.expanded)
@@ -74,6 +87,7 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
   const [commandEvidence, setCommandEvidence] = useState<{ key: string; events: TimelineEvent[] }>()
   const evidenceLoad = useRef(0)
   const historyContext = useRef('')
+  const historyEtag = useRef<string>(undefined)
   const historyLoad = useRef(new Map<string, { epoch: string; through: number }>())
   const clearCommand = useCallback(() => {
     evidenceLoad.current++
@@ -81,29 +95,33 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
     setSelectedCommand(undefined)
   }, [])
   useEffect(() => {
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let etag: string | undefined
     const context = `${serverId ?? ''}:${selectedPort ?? ''}`
     historyContext.current = context
+    historyEtag.current = undefined
     setAgentArchive(undefined)
     setAgentArchiveEvents({})
     setCommandEvidence(undefined)
     evidenceLoad.current++
+    return () => { historyContext.current = ''; evidenceLoad.current++; historyLoad.current.clear() }
+  }, [selectedPort, serverId])
+  useEffect(() => {
+    if (!visible) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async (): Promise<void> => {
       if (!selectedPort) return
       try {
-        const history = await window.serial.agentHistory(selectedPort, etag)
+        const history = await window.serial.agentHistory(selectedPort, historyEtag.current)
         if (!cancelled && history && history.server_id === serverId) {
-          etag = history.etag
+          historyEtag.current = history.etag
           setAgentArchive((current) => current && current.visibility.revision > history.visibility.revision ? current : history)
         }
       } catch { /* Live console remains usable when an older daemon has no panel index. */ }
       if (!cancelled) timer = setTimeout(() => void refresh(), 5000)
     }
     void refresh()
-    return () => { cancelled = true; historyContext.current = ''; evidenceLoad.current++; historyLoad.current.clear(); if (timer) clearTimeout(timer) }
-  }, [selectedPort, serverId])
+    return () => { cancelled = true; if (timer) clearTimeout(timer) }
+  }, [selectedPort, serverId, visible])
 
   const liveEvents = useRef(events)
   liveEvents.current = events
@@ -236,9 +254,9 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
       <TerminalPane ref={terminal} diagnostics={diagnostics}
         diagnosticPanel={diagnostics && <InputDiagnosticPanel recorder={diagnostics} port={selectedPort} historyCount={events.length} />}
         onToggleDiagnostics={() => setDiagnostics(current => current ? undefined : new InputDiagnostics())}
-        monitorPanel={connected ? <PortMonitorPanel key={JSON.stringify([serverId, configuredPort?.daemon_epoch, selectedPort])} port={selectedPort} />
+        monitorPanel={(locate, initialMonitor) => !visible ? null : connected ? <PortMonitorPanel key={JSON.stringify([serverId, configuredPort?.daemon_epoch, selectedPort])} port={selectedPort} onLocate={locate} initialMonitor={initialMonitor} />
           : <p role="status">后端未连接，无法读取 {selectedPort} 的监控。</p>}
-        paused={paused} active={active} configuredPort={configuredPort} events={displayedEvents} commands={commands} currentCommand={currentCommand}
+        paused={paused || !visible} active={active} configuredPort={configuredPort} events={displayedEvents} commands={commands} currentCommand={currentCommand}
         heading={<div className="channel-name" {...headingDrag}>
           <ModelIdentityPicker label={`切换 ${selectedPort} 机型`} families={modelFamilies} family={configuredPort?.config.model_family}
             name={configuredPort?.config.model_name} disabled={!connected || !configuredPort || savingModel}
@@ -263,7 +281,7 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
     <section className="command-history-dock" aria-label={selectedPort + ' 执行历史'}>
       <div id={historyId} className="history-drawer" data-animate={animateDrawer || undefined} data-open={!!historyOpen} inert={!historyOpen} aria-hidden={!historyOpen}>
         <div className="history-drawer-clip">
-          {(historyOpen || drawerPreference !== undefined) && <AgentHistory view={historyView} visible={historyOpen} items={history} paused={paused} activeRunId={runId} currentActionId={currentStep?.actionId} currentCommand={currentCommand}
+          {(historyOpen || drawerPreference !== undefined) && <AgentHistory view={historyView} visible={historyOpen && visible} items={history} paused={paused || !visible} activeRunId={runId} currentActionId={currentStep?.actionId} currentCommand={currentCommand}
           selectedCommand={currentSelectedCommand} onSelect={selectCommand} onCollapse={collapseHistory}
           onExpandRun={loadRun}
           onClear={clearHistory} />}
@@ -276,7 +294,7 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
           onError={error => setToast({ kind: 'error', message: message(error) })} />}
         action={currentStep?.description}
         toggleRef={historyToggle} expanded={historyOpen} historyId={historyId} onToggleHistory={() => { setAnimateDrawer(true); setHistoryOpen(!historyOpen) }}
-        paused={paused} onToggleMotion={() => setPaused(!paused)} />
+        paused={paused || !visible} onToggleMotion={() => setPaused(!paused)} />
     </section>
     <CommandBar port={selectedPort} paused={paused} session={session} active={active} humanHistory={humanHistory} hasOlderHistory={hasOlderHistory}
       disabled={!activity.canWrite}

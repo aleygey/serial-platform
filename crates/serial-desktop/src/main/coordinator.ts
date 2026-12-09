@@ -148,6 +148,10 @@ export class DesktopCoordinator {
     return this.requireClient().commandEvidence(target)
   }
 
+  async readJournal(request: import('../shared/contracts').JournalRequest) {
+    return this.requireClient().readJournal(request)
+  }
+
   async listPortMonitors(port: string) {
     if (this.qaMode) return []
     return this.requireClient().listPortMonitors(port)

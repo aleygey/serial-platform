@@ -111,7 +111,9 @@ Run 只界定证据，不复位设备，也不证明当前状态干净。Agent �
 
 因此不要在 MCP host 超时后自行假设批准成功，也不要盲目重试写操作。HTTP/stdio host 的 tool timeout 建议至少 130 秒，以覆盖最长 120 秒本地等待及响应收敛。审批 ID 仍用于后端授权校验和审计，不返回给 Agent，也不代替 `run_handle`。
 
-`run_handle` 固定 22 个 URL-safe 字符，仅由当前 `serial-mcp` 进程解析。所有 Run-scoped 工具只需要这一个值，因此小模型不必在每次调用中同时复制端口、Run ID 和其他底层状态。文本响应将 `run_handle` 放在首位。共享宏索引最多 5 项，只含 ID、名称和 revision。列表截断时调用 `macro_list`，目录暂时不可用时仍会返回句柄。按本轮起点搜索时，沿用输入的 `port`，并用返回的 `run_id` 和 `cursor` 填入 `search`；翻页用搜索响应的 `continuation`。需要复用已有宏时，可先用 `macro_list(query=...)` 查找、再用 `macro_list(id=...)` 查看源码和准确 revision；不必占用串口就能查询。
+`run_handle` 固定 22 个 URL-safe 字符，在文本响应中排在首位，供当前 MCP 会话的 Run 工具使用。按本轮起点搜索时，将原 `port`、返回的 `run_id` 和 `cursor` 传给 `search`，用响应的 `continuation` 翻页。
+
+Agent 读取工具列表时，`devices` 的说明会列出共享宏名称、ID、用途摘要和版本。`run_start.macro_catalog` 优先列出适合当前具体型号、产品族和通用的条目。摘要最多 12 条，有字节上限。用 `macro_list(query=...)` 可按名称或用途搜索全部共享宏。任务与已有宏匹配时，先用 `macro_list(id=...)` 核对源码、参数和适用范围，再将准确 revision 和当前 run_handle 传给 `macro_run`。查询目录无需占用串口。目录暂时不可用时仍会返回 Run 句柄。
 
 默认 `orphan_run_timeout_seconds=1800`。`0` 表示不限时，其他值至少 300 秒。该设置只处理最后一个 Run-scoped 调用后无人继续的情况；正常工作流仍调用 `run_end`。
 
