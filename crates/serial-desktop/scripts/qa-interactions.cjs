@@ -132,6 +132,7 @@ async function checkBusyIdle() {
     for (const port of ports) {
       const base = state.events[port].find(e => e.direction === 'rx');
       state.events[port] = Array.from({length:12000}, (_, i) => make(base,i+1));
+      state.configuredPorts.find(p => p.config.port === port).head_seq = 12000;
     }
     await window.serial.savePreferences({});
     window.qaBurst = async () => {
@@ -139,6 +140,7 @@ async function checkBusyIdle() {
       for (const port of ports) {
         const rows = now.events[port], last = rows.at(-1);
         now.events[port] = rows.slice(8).concat(Array.from({length:8}, (_, i) => make(last,last.seq+i+1)));
+        now.configuredPorts.find(p => p.config.port === port).head_seq = last.seq + 8;
       }
       await window.serial.savePreferences({});
     };
@@ -184,6 +186,18 @@ async function checkBusyIdle() {
     inputFrameMs: await js('window.qaInputFrame'), restoreAndInputMs: (await js('window.qaInputAt')) - restored, consoleFrameMs: elapsed,
     keptTerminal: await js("window.qaConsole === document.querySelector('[data-port=\"COM6\"] .terminal-output')")
   }))
+  // Both live views must catch up while the device keeps sending, including the
+  // reply to the first command after returning. First-paint timing alone misses a stale terminal.
+  await fill('qa-wake-check', 13, 13, 'COM6')
+  await key('Return')
+  await until(`document.querySelector('[data-port="COM6"] .terminal-output')?.textContent.includes('qa-wake-check')`)
+  const markers = await js(`(async () => {
+    const s = await window.serial.bootstrap()
+    return ['COM6', 'COM7'].map(port => s.events[port].findLast(e => e.text.startsWith('[info] continuous serial output ')).text.trimEnd())
+  })()`)
+  for (const [i, port] of ['COM6', 'COM7'].entries()) {
+    await until(`document.querySelector('[data-port="${port}"] .terminal-output')?.textContent.includes(${JSON.stringify(markers[i])})`)
+  }
   clearInterval(timer)
 }
 

@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { PortDragHandle, usePortPointerDrag, type PortDragController } from './PortDrag'
-import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { AgentHistoryResponse, DesktopSnapshot, MacroExecution, PortSnapshot, TimelineEvent } from '../../shared/contracts'
 import { createHistorySelector, locateCommandOutput, mergeAgentHistory, type AgentCommand } from '../lib/history'
 import { lastRunOutcome, portActivity } from '../lib/console-workspace'
@@ -44,10 +44,17 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
 export const PortConsole = memo(function PortConsole({ events: incoming = EMPTY_EVENTS, visible = true, configuredPort, serverId, actor, connected, modelFamilies, configRevision,
   colors, selectedPort, active, split, session, historyView, humanHistory, hasOlderHistory, onFocus, onClose, onReorder, dragController, swapTarget, animateEntry, setToast }: Props): React.JSX.Element {
   const presented = useRef(incoming)
-  const deferred = useDeferredValue(visible ? incoming : presented.current)
-  // A returning window can accept the first keystroke while React catches up on RX.
-  const events = deferred[0]?.daemon_epoch === incoming[0]?.daemon_epoch ? deferred : incoming
-  if (visible) presented.current = events
+  const [showLive, setShowLive] = useState(visible)
+  useEffect(() => {
+    if (!visible) { setShowLive(false); return }
+    // Give the restored window its first input frame. New RX cannot postpone this
+    // deadline, even when two full scrollbacks take longer to lay out than one batch.
+    const timer = window.setTimeout(() => setShowLive(true), 32)
+    return () => window.clearTimeout(timer)
+  }, [visible])
+  const events = (visible && showLive) || presented.current[0]?.daemon_epoch !== incoming[0]?.daemon_epoch
+    ? incoming : presented.current
+  useLayoutEffect(() => { presented.current = events }, [events])
   const headingDrag = usePortPointerDrag(selectedPort, split ? dragController : undefined)
   const [animateDrawer, setAnimateDrawer] = useState(false)
   const [drawerPreference, setDrawerPreference] = useState(historyView.expanded)

@@ -1,5 +1,5 @@
 import { Braces, SlidersHorizontal, Cable, LoaderCircle, Power, RefreshCw, Server, Settings2, Square, SquareTerminal, Wifi, WifiOff, X } from 'lucide-react'
-import { Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { message, withToast, type ToastValue } from './lib/feedback'
 export { submitHumanCommand } from './lib/feedback'
 import type {
@@ -136,9 +136,7 @@ export function App(): React.JSX.Element {
     } else if (event.type === 'notice' || event.type === 'error') {
       setToast({ kind: event.type, message: event.message })
     } else {
-      const apply = () => setSnapshot((current) => mergeDesktopSnapshotEvent(current, event))
-      if (event.type === 'timeline-batch' && event.events.every(entry => entry.direction === 'rx')) startTransition(apply)
-      else apply()
+      setSnapshot((current) => mergeDesktopSnapshotEvent(current, event))
       if (event.type === 'connection') setLoadingMessage(event.message)
     }
   }, [])
