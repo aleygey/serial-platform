@@ -174,7 +174,7 @@ async function checkBusyIdle() {
     const start = performance.now(); button.click();
     function ready() {
       const view = document.querySelector('[data-port="COM6"] .terminal-scroll');
-      if (!view?.clientHeight) { requestAnimationFrame(ready); return }
+      if (!view?.clientHeight || view.closest('[inert]')) { requestAnimationFrame(ready); return }
       requestAnimationFrame(() => resolve(performance.now() - start))
     }
     requestAnimationFrame(ready)
@@ -228,6 +228,14 @@ async function checkPortMonitors() {
   assert.equal(await js(`!!document.querySelector('${local} .journal-row[data-hit]')`), false)
   await clickAt(local + ' [aria-label="下一页日志"]')
   await until(`!!document.querySelector('${local} [data-event-key="older-epoch:146"][data-hit]')`)
+  await clickAt(local + trigger)
+  await until(`!!document.querySelector('${local} .monitor-hit')`)
+  await js("window.qaReadPage = window.serial.readJournal; window.serial.readJournal = async () => {throw Error('原始日志存在缺口')}")
+  await clickAt(local + ' .monitor-hit')
+  await until(`document.querySelector('${local} .journal-status')?.textContent.includes('缺口') && !document.querySelector('${local} .journal-view')`)
+  await js('window.serial.readJournal = window.qaReadPage')
+  await clickAt(local + ' .monitor-hit')
+  await until(`!!document.querySelector('${local} .journal-match')`)
   await clickAt(local + ' .journal-toolbar button:last-child')
   await until(`!!document.querySelector('${local} .terminal-output')`)
   await clickAt(local + trigger)
@@ -969,7 +977,7 @@ app.whenReady().then(async () => {
   })()`)
   await until(`document.querySelector('.terminal-output').textContent === 'ready\\nErasing at 0x64 -- 100% complete.\\ndone\\n'`)
   await checkTcpConfiguration()
-  await checkNativeTitleBar()
+  if (!process.argv.includes('--renderer-only')) await checkNativeTitleBar()
   await window.loadFile(join(__dirname, '../out/renderer/index.html'), { query: { qa: '1', theme: 'dark' } })
   await until(`!!document.querySelector('[data-port="COM6"]')`)
   await dragFromRail('COM7')
@@ -985,6 +993,6 @@ app.whenReady().then(async () => {
   await clickAt(control)
   await until(`document.querySelector('${control}')?.textContent === '获取控制'`)
   assert.equal(await js(`(async () => (await window.serial.bootstrap()).configuredPorts.find(p => p.config.port === 'COM7').session_state)()`), 'online')
-  process.stdout.write('PASS: TCP configuration, model selection, in-app updates, native window controls, title-bar drag region, application preferences, docking, terminal following and external Agent history\n')
+  process.stdout.write('PASS: TCP configuration, model selection, in-app updates, application preferences, docking, terminal following and external Agent history\n')
   app.exit(0)
 }).catch((error) => { process.stderr.write(`${error.stack}\n`); app.exit(1) })

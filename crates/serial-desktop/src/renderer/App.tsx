@@ -350,6 +350,7 @@ export function App(): React.JSX.Element {
   return (
     <div className="app-frame">
       <WindowBar page={page} updates={updates} onPage={next=>{ if(showSetup) void withToast(()=>leaveSetup(false,next),setToast,false); else setPage(next) }} />
+      <div className="workspace-pages">
       {showSetup ? <FirstUseSetup key={scope} snapshot={snapshot} execution={macroExecution} onExecution={setMacroExecution} onLeave={leaveSetup} /> : page === 'settings' ? (
         <SettingsPage
           updates={updates}
@@ -375,7 +376,7 @@ export function App(): React.JSX.Element {
       ) : page === 'macros' ? (
         <MacroPage events={snapshot.events} ports={snapshot.configuredPorts} modelFamilies={snapshot.modelFamilies} connected={snapshot.connection === 'connected'} selectedPort={selectedPort} drafts={macroDrafts.current} execution={macroExecution} onExecution={setMacroExecution} />
       ) : null}
-        <div className="workspace-shell workspace-grid" hidden={showSetup || page !== 'console'} inert={showSetup || page !== 'console'}>
+        <div className="workspace-shell workspace-grid" aria-hidden={showSetup || page !== 'console'} inert={showSetup || page !== 'console'}>
           <PortRail ports={railPorts} onSwap={swapRailPorts} configuredPorts={snapshot.configuredPorts} availablePorts={snapshot.availablePorts} connected={connected}
             selectedPort={selectedPort} onSelect={selectPort} drag={drag}
             onToggle={(port, open) => void withToast(() => window.serial.setPortOpen(port, open), setToast, false)}
@@ -422,6 +423,7 @@ export function App(): React.JSX.Element {
             {drag.drag?.keyboard && <span className="sr-only" role="status">{`${drag.drag.port} · 插入位置 ${(slot ?? 0) + 1}，左右键调整，回车放置，Esc 取消`}</span>}
           </main>
         </div>
+      </div>
       <div className="picker-layer" />
       <Toast value={toast} onClose={() => setToast(undefined)} />
       {pendingApproval && (

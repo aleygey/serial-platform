@@ -874,7 +874,10 @@ button.outline-trigger:hover, .command-step:hover { background: var(--surface-ho
 }
 .history-toggle .drawer-chevron { color: var(--text-3); }
 .terminal-find-trigger[aria-expanded='true'] { color: var(--accent); background: var(--accent-soft); }
-.workspace-shell[hidden] { display: none; }
+.workspace-pages { display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); flex: 1; min-height: 0; min-width: 0; }
+.workspace-pages > * { grid-area: 1 / 1; }
+/* Keep the measured scrollback layout while a sibling page is in front. */
+.workspace-pages > [aria-hidden='true'] { visibility: hidden; pointer-events: none; }
 .port-monitors { flex: none; max-height: 46%; overflow: auto; scrollbar-gutter: stable; padding: 9px var(--pane-inset); background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: .8125rem; overflow-wrap: anywhere; }
 .monitor-heading, .monitor-row { display: flex; gap: 8px; align-items: baseline; }
 .monitor-heading { flex-wrap: wrap; justify-content: space-between; }

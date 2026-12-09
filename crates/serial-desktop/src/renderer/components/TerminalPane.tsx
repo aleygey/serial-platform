@@ -90,7 +90,10 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
       setJournal({page, request, hit})
       setTool(undefined)
     } catch (error) {
-      if (load === journalLoad.current) setJournalError(message(error))
+      if (load === journalLoad.current) {
+        if (request.direction === 'around') setJournal(undefined)
+        setJournalError(message(error))
+      }
     } finally {
       if (load === journalLoad.current) setJournalBusy(false)
     }
