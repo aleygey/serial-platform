@@ -322,9 +322,25 @@ export interface MonitorIncident {
   id: string
   monitor_id: string
   port: string
+  daemon_epoch: string
+  seq_start: number
+  seq_end: number
+  first_match_bytes?: [number, number]
   wall_time_start_ns: number
   preview: string
   matches: { index: number; matcher: MonitorMatcher }[]
+}
+
+export type JournalRequest = { port: string; epoch: string; seq: number; direction: 'older' | 'newer' | 'around' }
+export interface JournalPage {
+  epoch: string
+  first: number
+  last: number
+  events: TimelineEvent[]
+  gaps: { first: number; last: number }[]
+  older: boolean
+  newer: boolean
+  catalogTruncated: boolean
 }
 
 export interface DesktopBridge {
@@ -340,6 +356,7 @@ export interface DesktopBridge {
   clearAgentHistory(port: string, ids?: string[]): Promise<AgentHistoryVisibility>
   agentRunEvents(record: AgentRunRecord): Promise<{ events: TimelineEvent[]; limited: boolean }>
   commandEvidence(target: { port: string; epoch: string; firstSeq: number; throughSeq: number }): Promise<TimelineEvent[]>
+  readJournal(request: JournalRequest): Promise<JournalPage>
   listPortMonitors(port: string): Promise<PortMonitor[]>
   recentMonitorIncidents(port: string, monitorId: string): Promise<MonitorIncident[]>
   listMacros(query: MacroListQuery): Promise<MacroListResponse>

@@ -104,7 +104,7 @@ async fn macro_catalog(State(data): State<TestDaemon>) -> Json<MacroListResponse
         macros: vec![MacroSummary {
             id: "shared-test".into(),
             name: "Shared fixture".into(),
-            description: "x".repeat(1024),
+            description: format!("Read the device model and version. {}", "x".repeat(1024)),
             language_version: 1,
             revision: 1,
             parameters: Default::default(),
@@ -331,6 +331,12 @@ async fn mcp_run_start_returns_compact_macro_index_and_supports_followup_calls()
     assert_eq!(output["macro_catalog"]["available"], true);
     assert_eq!(output["macro_catalog"]["macros"][0]["id"], "shared-test");
     assert!(
+        output["macro_catalog"]["macros"][0]["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Read the device model")
+    );
+    assert!(
         output["macro_catalog"]["macros"]
             .as_array()
             .is_some_and(|entries| entries.iter().all(|entry| entry.get("script").is_none()))
@@ -381,6 +387,27 @@ async fn mcp_run_start_returns_compact_macro_index_and_supports_followup_calls()
     assert_eq!(ended["isError"], false, "{ended}");
     assert_eq!(ended["structuredContent"]["run_id"], output["run_id"]);
     assert!(data.0.lock().unwrap().slot.active_run.is_none());
+    server.abort();
+}
+
+#[tokio::test]
+async fn devices_tool_description_advertises_saved_macro_purposes_before_any_run() {
+    let (tools, _, server) = fixture(false).await;
+    let request =
+        serde_json::from_value(json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap();
+    let result = dispatch_cancellable(&tools, request, json!(1), None).await;
+    let devices = result["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "devices")
+        .unwrap();
+    let description = devices["description"].as_str().unwrap();
+    assert!(
+        description.contains("Shared fixture")
+            && description.contains("Read the device model and version")
+    );
+    assert!(description.contains("macro_run"));
     server.abort();
 }
 

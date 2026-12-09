@@ -1,6 +1,8 @@
 import { Activity, ArrowDown, ChevronDown, ChevronUp, Radar, Search, X } from 'lucide-react'
 import { Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { PortSnapshot, TimelineEvent } from '../../shared/contracts'
+import type { JournalRequest, MonitorIncident, PortSnapshot, TimelineEvent } from '../../shared/contracts'
+import { JournalView, type JournalSelection } from './JournalView'
+import { message } from '../lib/feedback'
 import type { InputDiagnostics } from '../lib/input-diagnostics'
 import type { AgentCommand, MatchRange } from '../lib/history'
 import { commandEchoStyles, type EchoStyle } from '../lib/command-echo'
@@ -10,6 +12,7 @@ import { displayCommand } from '../lib/history'
 import {
   indexAtOrAfterSeq,
   TerminalDocumentIndex,
+  terminalDecorations,
   type TerminalDocumentChunk,
   type TerminalFindHit
 } from '../lib/terminal-find'
@@ -21,7 +24,7 @@ interface Props {
   diagnostics?: InputDiagnostics
   diagnosticPanel?: React.ReactNode
   onToggleDiagnostics?: () => void
-  monitorPanel?: React.ReactNode
+  monitorPanel?: (locate: (hit: MonitorIncident) => void, initialMonitor?: string) => React.ReactNode
   commands?: AgentCommand[]
   currentCommand?: AgentCommand
   heading?: React.ReactNode
@@ -38,6 +41,7 @@ interface Props {
 const WINDOW_CHUNKS = 320
 const TEXT_BLOCK = 128
 const DETAIL_BLOCK = 16
+const LIVE_WINDOW_EVENTS = 2048
 
 const NO_COMMANDS: AgentCommand[] = []
 const NO_FIND_HITS: readonly TerminalFindHit[] = Object.freeze([])
@@ -50,7 +54,6 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   const documentRef = useRef<TerminalDocumentIndex | null>(null)
   if (!documentRef.current) documentRef.current = new TerminalDocumentIndex()
   const terminalDocument = documentRef.current
-  terminalDocument.sync(events)
 
   const [follow, setFollow] = useState(true)
   const scrollMode = useRef<'live' | 'reading' | 'inspecting'>('live')
@@ -60,12 +63,66 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   const monitorOpen = tool === 'monitor'
   const monitorId = useId()
   const monitorTrigger = useRef<HTMLButtonElement>(null)
+  const [journal, setJournal] = useState<JournalSelection>()
+  const [journalBusy, setJournalBusy] = useState(false)
+  const [journalError, setJournalError] = useState('')
+  const journalLoad = useRef(0)
+  const clearJournal = useCallback(() => {
+    journalLoad.current++
+    setJournal(undefined)
+    setJournalBusy(false)
+    setJournalError('')
+  }, [])
+  const closeMonitor = useCallback(() => {
+    journalLoad.current++
+    setJournalBusy(false)
+    setJournalError('')
+    setTool(undefined)
+  }, [])
+  useEffect(() => { clearJournal(); return () => { journalLoad.current++ } }, [configuredPort?.config.port, configuredPort?.daemon_epoch, clearJournal])
+  async function openJournal(request: JournalRequest, hit?: MonitorIncident) {
+    const load = ++journalLoad.current
+    setJournalBusy(true)
+    setJournalError('')
+    try {
+      const page = await window.serial.readJournal(request)
+      if (load !== journalLoad.current) return
+      onClearCommand()
+      setJournal({page, request, hit})
+      setTool(undefined)
+    } catch (error) {
+      if (load === journalLoad.current) setJournalError(message(error))
+    } finally {
+      if (load === journalLoad.current) setJournalBusy(false)
+    }
+  }
+  function locateHit(hit: MonitorIncident) {
+    if (!configuredPort || hit.port !== configuredPort.config.port || !hit.daemon_epoch || !Number.isSafeInteger(hit.seq_start)
+        || !Number.isSafeInteger(hit.seq_end) || hit.seq_start < 1 || hit.seq_start > hit.seq_end) {
+      setJournalError('这条命中缺少有效的原文位置')
+      return
+    }
+    void openJournal({port: hit.port, epoch: hit.daemon_epoch, seq: hit.seq_start, direction: 'around'}, hit)
+  }
   const [search, setSearch] = useState('')
+  const [anchor, setAnchor] = useState<{ seq?: number; target: string }>()
+  const floor = events[Math.max(0, events.length - LIVE_WINDOW_EVENTS)]?.seq ?? 1
+  const firstVisible = findOpen || selectedCommand ? 0 :
+    Math.floor(Math.min(floor, (anchor?.seq ?? Infinity) - WINDOW_CHUNKS) / TEXT_BLOCK) * TEXT_BLOCK
+  const liveWindow = useMemo(() => {
+    const offset = indexAtOrAfterSeq(events, firstVisible)
+    return offset ? events.slice(offset) : events
+  }, [events, firstVisible])
+  const lastPresented = useRef(liveWindow)
+  if (!journal) lastPresented.current = liveWindow
+  const documentEvents = lastPresented.current
+  terminalDocument.search(findOpen ? search : '')
+  terminalDocument.sync(documentEvents)
   const [, setNavigationRevision] = useState(0)
   const initialStream = useRef({ epoch: configuredPort?.daemon_epoch, seq: events.at(-1)?.seq ?? 0 })
   if (initialStream.current.epoch !== configuredPort?.daemon_epoch) initialStream.current = { epoch: configuredPort?.daemon_epoch, seq: events.at(-1)?.seq ?? 0 }
   const chunks = terminalDocument.chunks
-  const echoes = useMemo(() => commandEchoStyles(events, key => terminalDocument.textFor(key), commands, currentCommand), [events, terminalDocument, commands, currentCommand])
+  const echoes = useMemo(() => commandEchoStyles(documentEvents, key => terminalDocument.textFor(key), commands, currentCommand), [documentEvents, terminalDocument, commands, currentCommand])
   const echoBlocks = useMemo(() => new Set([...echoes.keys()].map(key => Math.floor(Number(key.slice(key.lastIndexOf(':') + 1)) / DETAIL_BLOCK))), [echoes])
   const renderedBlocks = useRef(new WeakMap<TerminalDocumentChunk, { last: TerminalDocumentChunk; className?: string; element: React.ReactElement }>())
   const total = terminalDocument.matchCount
@@ -74,7 +131,6 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   const activeId = terminalDocument.activeId
 
   const target = findOpen && activeId ? activeId : selectedCommand ? selectedCommand.daemonEpoch + ':' + selectedCommand.firstSeq : ''
-  const [anchor, setAnchor] = useState<{ seq?: number; target: string }>()
   const scrollAnchor = useRef<{ seq: number; offset: number; top: number } | null>(null)
   const pinTail = useCallback(() => {
     const view = scrollRef.current
@@ -85,7 +141,8 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
     lastLiveTop.current = view.scrollTop
   }, [])
   const returnToLive = useCallback(() => {
-    if (scrollMode.current === 'live' && !selectedCommand && !findOpen) return
+    clearJournal()
+    if (scrollMode.current === 'live' && !selectedCommand && !findOpen && !journal) return
     scrollMode.current = 'live'
     scrollAnchor.current = null
     setAnchor(undefined)
@@ -94,7 +151,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
     setFollow(true)
     // The pending manual scroll and this return can share a React commit.
     requestAnimationFrame(pinTail)
-  }, [selectedCommand, findOpen, onClearCommand, pinTail])
+  }, [selectedCommand, findOpen, onClearCommand, pinTail, journal, clearJournal])
   const inspect = useCallback(() => {
     scrollMode.current = 'inspecting'
     scrollAnchor.current = null
@@ -207,6 +264,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
   }, [firstKey])
 
   const openFind = useCallback((): void => {
+    clearJournal()
     if (!findOpen) {
       const active = document.activeElement
       previousFocusRef.current = active instanceof HTMLElement ? active : null
@@ -217,7 +275,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
       findInputRef.current?.focus()
       findInputRef.current?.select()
     })
-  }, [findOpen, terminalDocument, inspect])
+  }, [findOpen, terminalDocument, inspect, clearJournal])
 
   const closeFind = useCallback((): void => {
     setTool(undefined)
@@ -248,13 +306,14 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
       if (scrollMode.current === 'inspecting' && !findOpen) scrollMode.current = 'reading'
       return
     }
+    clearJournal()
     inspect()
     if (match?.hasVisibleOutput) {
       scrollRef.current?.querySelector(`[data-event-key="${match.daemonEpoch}:${match.fromSeq}"]`)?.scrollIntoView({ block: 'center' })
     } else {
       scrollRef.current?.querySelector(`[data-event-key="${selectedCommand.daemonEpoch}:${selectedCommand.firstSeq}"]`)?.scrollIntoView({ block: 'center' })
     }
-  }, [commandAnchor, inspect])
+  }, [commandAnchor, inspect, clearJournal, !!journal])
 
   useLayoutEffect(() => {
     if (follow) pinTail()
@@ -287,7 +346,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
     observer.observe(view)
     observer.observe(output)
     return () => observer.disconnect()
-  }, [hasOutput, pinTail])
+  }, [hasOutput, pinTail, !!journal])
 
   function browseInspection(view: HTMLElement, towardEnd = false) {
     if (!target || scrollMode.current === 'live') return
@@ -327,13 +386,13 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
         closeFind()
       } else if (event.key === 'Escape' && monitorOpen) {
         event.preventDefault()
-        setTool(undefined)
+        closeMonitor()
         monitorTrigger.current?.focus({ preventScroll: true })
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [active, closeFind, findOpen, monitorOpen, navigate, openFind, search])
+  }, [active, closeFind, closeMonitor, findOpen, monitorOpen, navigate, openFind, search])
 
   return (
     <section className="terminal-pane">
@@ -343,18 +402,21 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
           <button className="terminal-find-trigger" type="button" aria-label="在串口输出中查找" aria-keyshortcuts="Control+f Meta+f" title="查找 (⌘/Ctrl+F)" onClick={openFind}><Search size={15} /></button>
           {onToggleDiagnostics && <button className="terminal-find-trigger diagnostic-trigger" type="button" aria-label="输入诊断" title="输入诊断"
             aria-expanded={!!diagnostics && !monitorOpen} onClick={() => {
-              if (monitorOpen) setTool(undefined)
+              if (monitorOpen) closeMonitor()
               if (!monitorOpen || !diagnostics) onToggleDiagnostics()
             }}><Activity size={15} aria-hidden /></button>}
           {monitorPanel && <button className="terminal-find-trigger" type="button" ref={monitorTrigger} aria-label="串口监控" title="查看当前串口的监控"
             aria-expanded={monitorOpen} aria-controls={monitorOpen ? monitorId : undefined} onClick={() => {
               if (findOpen && scrollMode.current === 'inspecting' && !selectedCommand) scrollMode.current = 'reading'
-              setTool(monitorOpen ? undefined : 'monitor')
+              if (monitorOpen) closeMonitor()
+              else setTool('monitor')
             }}><Radar size={15} aria-hidden /></button>}
           {actions}
         </div>
       </header>
-      {monitorOpen ? <div className="port-monitors" id={monitorId}>{monitorPanel}</div> : diagnosticPanel}
+      {monitorOpen ? <div className="port-monitors" id={monitorId}>{monitorPanel?.(locateHit, journal?.hit?.monitor_id)}</div> : diagnosticPanel}
+      {(journalError || journalBusy) && <div className="journal-status" role="status">{journalError || '正在读取原始日志…'}
+        {journalError && <button type="button" aria-label="关闭日志提示" onClick={() => setJournalError('')}><X size={13} /></button>}</div>}
       {findOpen && (
         <TerminalFindWidget
           current={current}
@@ -389,7 +451,9 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
           <button type="button" aria-label="关闭命令定位" onClick={onClearCommand}><X size={14} /></button>
         </div>
       )}
-      <div
+      {journal ? <JournalView selection={journal} busy={journalBusy} onLive={returnToLive} onLocate={locateHit}
+        onPage={direction => void openJournal({port: journal.request.port, epoch: journal.page.epoch, direction,
+          seq: direction === 'older' ? journal.page.first : journal.page.last}, journal.hit)} /> : <div
         className="terminal-scroll"
         ref={scrollRef}
         tabIndex={0}
@@ -425,6 +489,9 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
           }
         }}
       >
+        {configuredPort && <button type="button" className="journal-older" disabled={journalBusy}
+          onClick={() => void openJournal({port: configuredPort.config.port, epoch: configuredPort.daemon_epoch,
+            seq: documentEvents[0]?.seq ?? 1, direction: 'older'})}><ChevronUp size={13} />查看更早的日志</button>}
         {chunks.length === 0 ? (
           <div className="empty-state terminal-empty">
             <strong>{configuredPort?.session_state === 'online' ? '等待设备输出' : configuredPort?.session_state === 'opening' ? '正在打开串口' : configuredPort?.session_state === 'waiting_for_port' ? '等待设备接入' : '串口未打开'}</strong>
@@ -436,8 +503,8 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
             {renderText(end, chunks.length)}
           </pre>
         )}
-      </div>
-      {(!follow || selectedCommand) && (
+      </div>}
+      {!journal && (!follow || selectedCommand) && (
         <button className="return-live" type="button" onClick={returnToLive}>
           <ArrowDown size={14} /> 返回最新
         </button>
@@ -526,12 +593,13 @@ const TerminalChunkText = memo(function TerminalChunkText({
   commandMatched: boolean
 }): React.JSX.Element {
   const [animateArrival] = useState(reveal)
+  const decorations = useMemo(() => terminalDecorations(chunk.text), [chunk])
   const boundaries = new Set([0, echoLength, chunk.text.length])
   for (const hit of hits) {
     boundaries.add(hit.start)
     boundaries.add(hit.end)
   }
-  for (const decoration of chunk.decorations) {
+  for (const decoration of decorations) {
     boundaries.add(decoration.start)
     boundaries.add(decoration.end)
   }
@@ -562,8 +630,8 @@ const TerminalChunkText = memo(function TerminalChunkText({
       parts.push(<span className="command-ink echo-command" data-tone={echoTone} key={start + ':echo'}>{value}</span>)
       continue
     }
-    while (chunk.decorations[decorationIndex] && chunk.decorations[decorationIndex].end <= start) decorationIndex += 1
-    const candidateDecoration = chunk.decorations[decorationIndex]
+    while (decorations[decorationIndex] && decorations[decorationIndex].end <= start) decorationIndex += 1
+    const candidateDecoration = decorations[decorationIndex]
     const decoration = candidateDecoration?.start <= start && candidateDecoration.end >= end
       ? candidateDecoration
       : undefined

@@ -63,6 +63,8 @@ describe('desktop log delivery', () => {
     expect(rows()).toHaveLength(2)
     publish(rx('A', 3))
     delivery.setBackgrounded(false)
+    expect(rows()).toHaveLength(2)
+    vi.advanceTimersByTime(16)
     expect(rows()).toHaveLength(3)
     publish(rx('B', 4))
     delivery.publish({ type: 'connection', state: 'offline', message: 'closed' })

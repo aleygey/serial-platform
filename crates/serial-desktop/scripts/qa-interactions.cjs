@@ -123,26 +123,115 @@ async function screenshot(name) {
   writeFileSync(join(path, name), (await window.capturePage()).toPNG())
 }
 
+async function checkBusyIdle() {
+  await js(`(async () => {
+    const state = await window.serial.bootstrap();
+    const ports = ['COM6','COM7'];
+    const make = (base, seq) => ({...base, kind:'rx', direction:'rx', seq, run_id:null, metadata:{},
+      stream_offset_start:undefined, stream_offset_end:undefined, text:'[info] continuous serial output ' + seq + ' · reading sensor and watchdog state\\n'});
+    for (const port of ports) {
+      const base = state.events[port].find(e => e.direction === 'rx');
+      state.events[port] = Array.from({length:12000}, (_, i) => make(base,i+1));
+    }
+    await window.serial.savePreferences({});
+    window.qaBurst = async () => {
+      const now = await window.serial.bootstrap();
+      for (const port of ports) {
+        const rows = now.events[port], last = rows.at(-1);
+        now.events[port] = rows.slice(8).concat(Array.from({length:8}, (_, i) => make(last,last.seq+i+1)));
+      }
+      await window.serial.savePreferences({});
+    };
+  })()`)
+  await until(`document.querySelector('[data-port="COM6"] .terminal-output')?.textContent.includes('output 12000')`)
+  // Drive RX from the main process so Chromium's hidden-tab timer budget
+  // cannot accidentally stop the simulated serial device during minimization.
+  let pending = false
+  const timer = setInterval(async () => {
+    if (pending) return
+    pending = true
+    try { await js('window.qaBurst()') } finally { pending = false }
+  }, 100)
+  await js(`window.qaConsole = document.querySelector('[data-port="COM6"] .terminal-output');
+    const input = document.querySelector('[data-port="COM6"] .command-editor input');
+    input.focus(); input.addEventListener('input', e => requestAnimationFrame(() => {window.qaInputFrame = performance.now() - e.timeStamp; window.qaInputAt = Date.now()}), {once:true})`)
+  if (process.argv.includes('--background')) {
+    window.minimize()
+    await pause(250)
+    if (!await js('document.hidden')) window.hide()
+    await until('document.hidden')
+  }
+  const hidden = await js('document.hidden')
+  await pause(65_000)
+  const restored = Date.now()
+  if (process.argv.includes('--background')) { window.restore(); window.show(); window.focus(); window.webContents.focus() }
+  window.webContents.sendInputEvent({type:'char',keyCode:'c'})
+  await until('Number.isFinite(window.qaInputFrame)')
+  await clickAt('[data-slot="gooey-nav-segment"]:last-child button')
+  await until("!!document.querySelector('.settings-sections')")
+  const elapsed = await js(`new Promise(resolve => {
+    const button = document.querySelector('[data-slot="gooey-nav-segment"]:first-child button');
+    const start = performance.now(); button.click();
+    function ready() {
+      const view = document.querySelector('[data-port="COM6"] .terminal-scroll');
+      if (!view?.clientHeight) { requestAnimationFrame(ready); return }
+      requestAnimationFrame(() => resolve(performance.now() - start))
+    }
+    requestAnimationFrame(ready)
+  })`)
+  console.log('Two panes, 12,000 events each, 65s idle:', JSON.stringify({
+    background: process.argv.includes('--background'), hidden,
+    inputFrameMs: await js('window.qaInputFrame'), restoreAndInputMs: (await js('window.qaInputAt')) - restored, consoleFrameMs: elapsed,
+    keptTerminal: await js("window.qaConsole === document.querySelector('[data-port=\"COM6\"] .terminal-output')")
+  }))
+  clearInterval(timer)
+}
+
 async function checkPortMonitors() {
   const local = '[data-port="COM6"]', other = '[data-port="COM7"]'
   const trigger = ' .channel-tools button[aria-label="串口监控"]'
-  await js(`window.qaMonitorReads = []; window.qaHitReads = [];
+  await js(`window.qaMonitorReads = []; window.qaHitReads = []; window.qaJournalReads = [];
     window.serial.listPortMonitors = async port => {
       window.qaMonitorReads.push(port);
       return port === 'COM6' ? [{id:'qa-monitor',status:'running',spec:{port,description:'看门狗复位',matchers:[{kind:'contains',value:'watchdog'}]},incident_count:1}] : [];
     };
     window.serial.recentMonitorIncidents = async (port, id) => {
       window.qaHitReads.push([port,id]);
-      return [{id:'first',monitor_id:id,port,wall_time_start_ns:1000000000,preview:'watchdog reset',matches:[{index:0,matcher:{kind:'contains',value:'watchdog'}}]}];
+      return [{id:'first',monitor_id:id,port,daemon_epoch:'older-epoch',seq_start:146,seq_end:147,
+        first_match_bytes:[16,24],wall_time_start_ns:1000000000,preview:'unrelated previous line\\nwatchdog reset\\nother text',matches:[{index:0,matcher:{kind:'contains',value:'watchdog'}}]}];
+    };
+    window.serial.readJournal = async request => {
+      window.qaJournalReads.push(request);
+      const base = (await window.serial.bootstrap()).events.COM6[0];
+      const first = request.direction === 'older' ? 1 : 122, last = request.direction === 'older' ? 121 : 249;
+      const events = Array.from({length:last-first+1}, (_,i) => ({...base, port:request.port, daemon_epoch:request.epoch, seq:first+i,
+        kind:'rx',direction:'rx',text:first+i===44||first+i===146?'中文 watchdog\\nwatchdog reset':'context '+(first+i)}));
+      return {epoch:request.epoch, first, last, events, gaps:[], older:first>1, newer:true, catalogTruncated:false};
     }; void 0`)
   await clickAt(local + trigger)
   await until(`document.querySelector('${local} .monitor-row')?.textContent.includes('看门狗复位')`)
   assert.ok((await js('window.qaMonitorReads')).every(port => port === 'COM6'))
-  assert.deepEqual(await js('window.qaHitReads'), [])
+  await until(`document.querySelector('${local} .hit-excerpt')?.textContent === 'watchdog reset'`)
+  assert.equal(await js(`document.querySelector('${local} .monitor-rules').open`), false)
   await clickAt(other + trigger)
   await until(`document.querySelector('${other} .port-monitors')?.textContent.includes('没有运行中的监控')`)
-  await clickAt(local + ' .monitor-row')
-  await until(`document.querySelector('${local} .monitor-hits pre')?.textContent === 'watchdog reset'`)
+  if (process.argv.includes('--port-monitors')) await screenshot('monitor-incidents.png')
+  await clickAt(local + ' .monitor-hit')
+  await until(`document.querySelector('${local} .journal-scroll [data-hit]')?.dataset.eventKey === 'older-epoch:146'`)
+  assert.deepEqual(await js('window.qaJournalReads[0]'), {port:'COM6', epoch:'older-epoch', seq:146, direction:'around'})
+  assert.equal(await js(`document.querySelectorAll('${local} .journal-row[data-hit]').length`), 2)
+  assert.equal(await js(`document.querySelector('${local} .journal-match')?.textContent`), 'watchdog')
+  assert.equal(await js(`!!document.querySelector('${other} .journal-view')`), false)
+  if (process.argv.includes('--port-monitors')) await screenshot('monitor-journal.png')
+  await clickAt(local + ' [aria-label="上一页日志"]')
+  await until(`!!document.querySelector('${local} [data-event-key="older-epoch:44"]')`)
+  assert.equal(await js(`!!document.querySelector('${local} .journal-row[data-hit]')`), false)
+  await clickAt(local + ' [aria-label="下一页日志"]')
+  await until(`!!document.querySelector('${local} [data-event-key="older-epoch:146"][data-hit]')`)
+  await clickAt(local + ' .journal-toolbar button:last-child')
+  await until(`!!document.querySelector('${local} .terminal-output')`)
+  await clickAt(local + trigger)
+  await until(`!!document.querySelector('${local} .monitor-hit')`)
   assert.deepEqual(await js('window.qaHitReads.at(-1)'), ['COM6', 'qa-monitor'])
   assert.equal(await js(`!!document.querySelector('.command-history-dock .monitor-list, ${other} .monitor-hits')`), false)
   await key('Escape')
@@ -332,11 +421,22 @@ async function setAgentPhase(phase) {
 
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
-  window = new BrowserWindow({ width: 1480, height: 920, show: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
-  await window.loadFile(join(__dirname, '../out/renderer/index.html'), { query: { qa: '1', theme: 'dark' } })
+  window = new BrowserWindow({ width: 1480, height: 920, show: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: process.argv.includes('--background') } })
+  await window.loadFile(process.env.SERIAL_QA_RENDERER || join(__dirname, '../out/renderer/index.html'), { query: { qa: '1', theme: 'dark' } })
+  if (process.argv.includes('--busy-idle')) window.show()
   window.focus()
   window.webContents.focus()
   await until(`!!document.querySelector('[aria-label="输入串口命令"]')`)
+  if (process.argv.includes('--busy-idle')) {
+    await js(`window.qaDock = [...document.querySelectorAll('.device-choice')].find(el => el.querySelector('strong')?.textContent === 'COM7');
+      window.qaDock.dispatchEvent(new KeyboardEvent('keydown', {key:' ', bubbles:true}))`)
+    await until("!!document.querySelector('.insertion-gap[data-drop-preview]')")
+    await js("window.qaDock.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))")
+    await until(`document.querySelectorAll('.port-console').length === 2`)
+    await checkBusyIdle()
+    app.exit(0)
+    return
+  }
   if (process.argv.includes('--live-output')) {
     await dragFromRail('COM7')
     await until(`document.querySelectorAll('.port-console').length === 2`)

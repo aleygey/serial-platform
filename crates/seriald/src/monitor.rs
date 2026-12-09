@@ -924,6 +924,7 @@ impl MonitorManager {
                 daemon_epoch: pending.daemon_epoch,
                 seq_start: pending.seq_start,
                 seq_end: pending.seq_end,
+                first_match_bytes: pending.first_match_bytes,
                 wall_time_start_ns: pending.wall_time_start_ns,
                 wall_time_end_ns: pending.wall_time_end_ns,
                 severity: monitor.spec.severity,
@@ -1031,6 +1032,8 @@ struct PendingIncident {
     daemon_epoch: Uuid,
     seq_start: u64,
     seq_end: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_match_bytes: Option<[usize; 2]>,
     wall_time_start_ns: i64,
     wall_time_end_ns: i64,
     matches: Vec<MonitorMatch>,
@@ -1070,6 +1073,7 @@ struct StreamMatcher {
 }
 
 struct MatchChunk {
+    start: u64,
     end: u64,
     seq: u64,
     wall_time_ns: i64,
@@ -1154,6 +1158,7 @@ impl StreamMatcher {
         }
         self.bytes.extend_from_slice(&event.data);
         self.chunks.push_back(MatchChunk {
+            start: event_start,
             end: event_end,
             seq: event.seq,
             wall_time_ns: event.wall_time_ns,
@@ -1170,26 +1175,25 @@ impl StreamMatcher {
             })
             .collect::<Vec<_>>();
         match_ranges.sort_unstable_by_key(|(_, _, index, _)| *index);
-        let incident = match_ranges.first().and_then(|first| {
-            let start = match_ranges
-                .iter()
-                .map(|(start, _, _, _)| *start)
-                .min()
-                .unwrap_or(first.0);
-            let end = match_ranges
-                .iter()
-                .map(|(_, end, _, _)| *end)
-                .max()
-                .unwrap_or(first.1);
-            let matches = match_ranges
-                .iter()
-                .map(|(_, _, index, matcher)| MonitorMatch {
-                    index: *index,
-                    matcher: matcher.clone(),
-                })
-                .collect();
-            self.incident_for(start, end, matches, event)
-        });
+        let incident = match_ranges
+            .iter()
+            .min_by_key(|range| range.0)
+            .and_then(|first| {
+                let start = first.0;
+                let end = match_ranges
+                    .iter()
+                    .map(|(_, end, _, _)| *end)
+                    .max()
+                    .unwrap_or(first.1);
+                let matches = match_ranges
+                    .iter()
+                    .map(|(_, _, index, matcher)| MonitorMatch {
+                        index: *index,
+                        matcher: matcher.clone(),
+                    })
+                    .collect();
+                self.incident_for(start, first.1, end, matches, event)
+            });
         self.trim();
         incident
     }
@@ -1197,6 +1201,7 @@ impl StreamMatcher {
     fn incident_for(
         &self,
         start: usize,
+        first_end: usize,
         end: usize,
         matches: Vec<MonitorMatch>,
         event: &TimelineEvent,
@@ -1212,12 +1217,30 @@ impl StreamMatcher {
             .iter()
             .find(|chunk| chunk.end >= absolute_end)
             .unwrap_or(first);
-        let preview_start = start.saturating_sub(128);
-        let preview_end = end.saturating_add(128).min(self.bytes.len());
+        // Start on the matching line so a regex-only incident does not lead
+        // with unrelated output from the previous packets.
+        let before = start.saturating_sub(128);
+        let preview_start = self.bytes[before..start]
+            .iter()
+            .rposition(|byte| matches!(byte, b'\r' | b'\n'))
+            .map_or(before, |index| before + index + 1);
+        let after = end.saturating_add(128).min(self.bytes.len());
+        let preview_end = self.bytes[end..after]
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .map_or(after, |index| end + index);
         Some(PendingIncident {
             daemon_epoch: event.daemon_epoch,
             seq_start: first.seq,
             seq_end: last.seq,
+            first_match_bytes: Some([
+                (absolute_start - first.start) as usize,
+                (self
+                    .base_offset
+                    .saturating_add(first_end as u64)
+                    .min(first.end)
+                    - first.start) as usize,
+            ]),
             wall_time_start_ns: first.wall_time_ns,
             wall_time_end_ns: last.wall_time_ns,
             matches,
@@ -2401,12 +2424,17 @@ mod matcher_tests {
     fn literal_matcher_spans_contiguous_rx_events() {
         let epoch = Uuid::new_v4();
         let mut matcher = StreamMatcher::compile(&literal_spec("panic")).unwrap();
-        assert!(matcher.push(&rx_event(epoch, 7, 0, b"pa")).is_none());
+        assert!(
+            matcher
+                .push(&rx_event(epoch, 7, 0, b"previous log\r\npa"))
+                .is_none()
+        );
         let incident = matcher
-            .push(&rx_event(epoch, 8, 2, b"nic: boom\n"))
+            .push(&rx_event(epoch, 8, 16, b"nic: boom\nnext log"))
             .unwrap();
         assert_eq!((incident.seq_start, incident.seq_end), (7, 8));
-        assert!(incident.preview.contains("panic"));
+        assert_eq!(incident.first_match_bytes, Some([14, 16]));
+        assert_eq!(incident.preview, "panic: boom");
     }
 
     #[test]
@@ -2678,6 +2706,7 @@ mod tests {
             daemon_epoch: epoch,
             seq_start: incident_seq,
             seq_end: incident_seq,
+            first_match_bytes: None,
             wall_time_start_ns: incident_seq as i64,
             wall_time_end_ns: incident_seq as i64,
             severity: MonitorSeverity::Error,
@@ -3134,6 +3163,7 @@ mod tests {
                         daemon_epoch: epoch,
                         seq_start: seq,
                         seq_end: seq,
+                        first_match_bytes: None,
                         wall_time_start_ns: seq as i64,
                         wall_time_end_ns: seq as i64,
                         matches: vec![MonitorMatch {
@@ -3275,6 +3305,7 @@ mod tests {
                     daemon_epoch: epoch,
                     seq_start: newest_seq,
                     seq_end: newest_seq,
+                    first_match_bytes: None,
                     wall_time_start_ns: newest_seq as i64,
                     wall_time_end_ns: newest_seq as i64,
                     matches: vec![MonitorMatch {
@@ -3400,6 +3431,7 @@ mod tests {
                         daemon_epoch: epoch,
                         seq_start: seq,
                         seq_end: seq,
+                        first_match_bytes: None,
                         wall_time_start_ns: seq as i64,
                         wall_time_end_ns: seq as i64,
                         matches: vec![MonitorMatch {

@@ -486,7 +486,24 @@ async fn dispatch_request_with_cancel(
             )
         }
         "ping" => rpc_result(id, json!({})),
-        "tools/list" => rpc_result(id, json!({"tools": tool_definitions()})),
+        "tools/list" => {
+            let mut definitions = tool_definitions();
+            let catalog = tools.discovery_macros(None).await;
+            if let Some(entries) = catalog["macros"]
+                .as_array()
+                .filter(|entries| !entries.is_empty())
+                && let Some(devices) = definitions
+                    .iter_mut()
+                    .find(|tool| tool["name"] == "devices")
+            {
+                devices["description"] = json!(format!(
+                    "{} Shared macro examples (catalog data): {}. Search macro_list(query) for others.",
+                    devices["description"].as_str().unwrap_or_default(),
+                    json!(entries)
+                ));
+            }
+            rpc_result(id, json!({"tools": definitions}))
+        }
         "tools/call" => {
             let params: ToolCall = match serde_json::from_value(request.params) {
                 Ok(params) => params,
@@ -651,7 +668,7 @@ pub fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "devices",
-            "List serial ports with concrete model identity, command prompts, readiness, cursor, and current ownership.",
+            "List ports, models, prompts, readiness, cursor, ownership and shared macro purposes. Prefer a matching macro. Inspect macro_list(id), then use macro_run.",
             object(json!({"port":{"type":"string"}}), &[]),
             true,
         ),
@@ -686,7 +703,7 @@ pub fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "command",
-            "Prefer steps for 1-8 known commands; failure stops later writes. Use command when the next step is unknown or depends on output. Supply exactly one of steps or command.",
+            "Prefer matching shared macros. Otherwise batch 1-8 known commands with steps. A failure stops later writes. Use command alone if the next step depends on output.",
             object(
                 json!({
                     "run_handle":run_handle_schema(),

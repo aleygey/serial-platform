@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { PortDragHandle, usePortPointerDrag, type PortDragController } from './PortDrag'
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import type { AgentHistoryResponse, DesktopSnapshot, MacroExecution, PortSnapshot, TimelineEvent } from '../../shared/contracts'
 import { createHistorySelector, locateCommandOutput, mergeAgentHistory, type AgentCommand } from '../lib/history'
 import { lastRunOutcome, portActivity } from '../lib/console-workspace'
@@ -30,6 +30,7 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
   session: PortInput
   historyView: AgentHistoryView
   humanHistory: string[]
+  visible?: boolean
   hasOlderHistory: boolean
   onFocus: (port: string) => void
   dragController: PortDragController
@@ -40,8 +41,13 @@ interface Props extends Pick<DesktopSnapshot, 'serverId' | 'actor' | 'modelFamil
   setToast: SetToast
 }
 
-export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, configuredPort, serverId, actor, connected, modelFamilies, configRevision,
+export const PortConsole = memo(function PortConsole({ events: incoming = EMPTY_EVENTS, visible = true, configuredPort, serverId, actor, connected, modelFamilies, configRevision,
   colors, selectedPort, active, split, session, historyView, humanHistory, hasOlderHistory, onFocus, onClose, onReorder, dragController, swapTarget, animateEntry, setToast }: Props): React.JSX.Element {
+  const presented = useRef(incoming)
+  const deferred = useDeferredValue(visible ? incoming : presented.current)
+  // A returning window can accept the first keystroke while React catches up on RX.
+  const events = deferred[0]?.daemon_epoch === incoming[0]?.daemon_epoch ? deferred : incoming
+  if (visible) presented.current = events
   const headingDrag = usePortPointerDrag(selectedPort, split ? dragController : undefined)
   const [animateDrawer, setAnimateDrawer] = useState(false)
   const [drawerPreference, setDrawerPreference] = useState(historyView.expanded)
@@ -236,9 +242,9 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
       <TerminalPane ref={terminal} diagnostics={diagnostics}
         diagnosticPanel={diagnostics && <InputDiagnosticPanel recorder={diagnostics} port={selectedPort} historyCount={events.length} />}
         onToggleDiagnostics={() => setDiagnostics(current => current ? undefined : new InputDiagnostics())}
-        monitorPanel={connected ? <PortMonitorPanel key={JSON.stringify([serverId, configuredPort?.daemon_epoch, selectedPort])} port={selectedPort} />
+        monitorPanel={(locate, initialMonitor) => !visible ? null : connected ? <PortMonitorPanel key={JSON.stringify([serverId, configuredPort?.daemon_epoch, selectedPort])} port={selectedPort} onLocate={locate} initialMonitor={initialMonitor} />
           : <p role="status">后端未连接，无法读取 {selectedPort} 的监控。</p>}
-        paused={paused} active={active} configuredPort={configuredPort} events={displayedEvents} commands={commands} currentCommand={currentCommand}
+        paused={paused || !visible} active={active} configuredPort={configuredPort} events={displayedEvents} commands={commands} currentCommand={currentCommand}
         heading={<div className="channel-name" {...headingDrag}>
           <ModelIdentityPicker label={`切换 ${selectedPort} 机型`} families={modelFamilies} family={configuredPort?.config.model_family}
             name={configuredPort?.config.model_name} disabled={!connected || !configuredPort || savingModel}
@@ -276,7 +282,7 @@ export const PortConsole = memo(function PortConsole({ events = EMPTY_EVENTS, co
           onError={error => setToast({ kind: 'error', message: message(error) })} />}
         action={currentStep?.description}
         toggleRef={historyToggle} expanded={historyOpen} historyId={historyId} onToggleHistory={() => { setAnimateDrawer(true); setHistoryOpen(!historyOpen) }}
-        paused={paused} onToggleMotion={() => setPaused(!paused)} />
+        paused={paused || !visible} onToggleMotion={() => setPaused(!paused)} />
     </section>
     <CommandBar port={selectedPort} paused={paused} session={session} active={active} humanHistory={humanHistory} hasOlderHistory={hasOlderHistory}
       disabled={!activity.canWrite}

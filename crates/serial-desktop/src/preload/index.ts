@@ -24,6 +24,7 @@ const bridge: DesktopBridge = {
   clearAgentHistory: (port, ids) => ipcRenderer.invoke('serial:clear-agent-history', port, ids),
   agentRunEvents: (record) => ipcRenderer.invoke('serial:agent-run-events', record),
   commandEvidence: (target) => ipcRenderer.invoke('serial:command-evidence', target),
+  readJournal: request => ipcRenderer.invoke('serial:read-journal', request),
   listPortMonitors: port => ipcRenderer.invoke('serial:port-monitors', port),
   recentMonitorIncidents: (port, monitorId) => ipcRenderer.invoke('serial:monitor-incidents', port, monitorId),
   listMacros: (query) => ipcRenderer.invoke('serial:macro-list', query),

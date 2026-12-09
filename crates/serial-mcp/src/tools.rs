@@ -1785,7 +1785,7 @@ impl AgentTools {
             "run_handle": started.run_handle,
             "run_id": run.id,
             "cursor": {"epoch": slot.daemon_epoch, "after_seq": run.start_seq},
-            "macro_catalog": self.run_macro_index().await
+            "macro_catalog": self.discovery_macros(Some(&slot)).await
         }))
     }
 

@@ -1,5 +1,5 @@
 import { Braces, SlidersHorizontal, Cable, LoaderCircle, Power, RefreshCw, Server, Settings2, Square, SquareTerminal, Wifi, WifiOff, X } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { message, withToast, type ToastValue } from './lib/feedback'
 export { submitHumanCommand } from './lib/feedback'
 import type {
@@ -51,6 +51,13 @@ export function App(): React.JSX.Element {
   const updates = useReleaseUpdates(snapshot ? snapshot.preferences.autoCheckUpdates !== false : startupUpdates)
   const colors = palettes[paletteId(snapshot?.preferences.palette)][mode]
   const [page, setPage] = useState<Page>('console')
+  const [windowVisible, setWindowVisible] = useState(true)
+  useEffect(() => {
+    const update = () => setWindowVisible(!document.hidden)
+    update()
+    document.addEventListener('visibilitychange', update)
+    return () => document.removeEventListener('visibilitychange', update)
+  }, [])
   const [setupOpen, setSetupOpen] = useState<boolean>()
   const [layout, setLayout] = useState<PaneLayout>({ ports: [] })
   const deckRef = useRef<HTMLDivElement>(null)
@@ -129,7 +136,9 @@ export function App(): React.JSX.Element {
     } else if (event.type === 'notice' || event.type === 'error') {
       setToast({ kind: event.type, message: event.message })
     } else {
-      setSnapshot((current) => mergeDesktopSnapshotEvent(current, event))
+      const apply = () => setSnapshot((current) => mergeDesktopSnapshotEvent(current, event))
+      if (event.type === 'timeline-batch' && event.events.every(entry => entry.direction === 'rx')) startTransition(apply)
+      else apply()
       if (event.type === 'connection') setLoadingMessage(event.message)
     }
   }, [])
@@ -365,8 +374,8 @@ export function App(): React.JSX.Element {
         />
       ) : page === 'macros' ? (
         <MacroPage events={snapshot.events} ports={snapshot.configuredPorts} modelFamilies={snapshot.modelFamilies} connected={snapshot.connection === 'connected'} selectedPort={selectedPort} drafts={macroDrafts.current} execution={macroExecution} onExecution={setMacroExecution} />
-      ) : (
-        <div className="workspace-shell workspace-grid">
+      ) : null}
+        <div className="workspace-shell workspace-grid" hidden={showSetup || page !== 'console'} inert={showSetup || page !== 'console'}>
           <PortRail ports={railPorts} onSwap={swapRailPorts} configuredPorts={snapshot.configuredPorts} availablePorts={snapshot.availablePorts} connected={connected}
             selectedPort={selectedPort} onSelect={selectPort} drag={drag}
             onToggle={(port, open) => void withToast(() => window.serial.setPortOpen(port, open), setToast, false)}
@@ -395,7 +404,8 @@ export function App(): React.JSX.Element {
                   <Panel id={port} minSize="250px"><PortConsole selectedPort={port} colors={colors}
                   events={snapshot.events[port]} configuredPort={snapshot.configuredPorts.find(item => item.config.port === port)}
                   serverId={snapshot.serverId} actor={snapshot.actor} connected={connected} modelFamilies={snapshot.modelFamilies} configRevision={snapshot.configRevision}
-                  active={selectedPort === port} split={split} dragController={drag} swapTarget={swapTarget === port && draggedPort !== port}
+                  visible={windowVisible && !showSetup && page === 'console'}
+                  active={!showSetup && page === 'console' && selectedPort === port} split={split} dragController={drag} swapTarget={swapTarget === port && draggedPort !== port}
                   animateEntry={!!pendingWidths.current && selectedPort === port} session={session.input} historyView={session.history} humanHistory={humanHistory}
                   hasOlderHistory={!snapshot.humanHistory || snapshot.humanHistory.next_before_revision != null || snapshot.missingHistoryRevision !== undefined}
                   onReorder={reorderPortView} setToast={setToast} onFocus={selectPort} onClose={closePortView} /></Panel>
@@ -412,7 +422,6 @@ export function App(): React.JSX.Element {
             {drag.drag?.keyboard && <span className="sr-only" role="status">{`${drag.drag.port} · 插入位置 ${(slot ?? 0) + 1}，左右键调整，回车放置，Esc 取消`}</span>}
           </main>
         </div>
-      )}
       <div className="picker-layer" />
       <Toast value={toast} onClose={() => setToast(undefined)} />
       {pendingApproval && (
