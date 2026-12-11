@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
+import { ChevronDown, Trash2 } from 'lucide-react'
 import { memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useReducedMotion } from 'motion/react'
 import { Disclosure, DisclosureContent } from './ui/disclosure'
@@ -152,7 +152,7 @@ export const AgentHistory = memo(function AgentHistory({ view, visible, items, p
     return <div className="outline-action" key={action.id}>
       <button className="outline-trigger action-trigger" type="button" data-rail-node={action.id} data-rail-tone={state?.tone} data-depth="0"
         title={detail} aria-label={detail} aria-expanded={open} aria-controls={scope + action.id} onClick={() => toggle(action.id, open, action.runId)}>
-        <span className="outline-label"><ChevronRight size={13} aria-hidden /><strong className="command-ink" data-tone={state?.tone}>{name}</strong></span>
+        <span className="outline-label"><strong className="command-ink" data-tone={state?.tone}>{name}</strong></span>
         {state && (state.tone === 'waiting' || state.tone === 'failed') && <small className="capture-status" data-tone={state.tone}>{state.label}</small>}
         {multi && <StepPlayer steps={marks} total={action.stepCount} label={stepLabel} paused={paused} />}
       </button>

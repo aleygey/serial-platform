@@ -333,6 +333,7 @@ export interface MonitorIncident {
 
 export type JournalRequest = { port: string; epoch: string; seq: number; direction: 'older' | 'newer' | 'around' }
 export interface JournalPage {
+  boundary?: 'oldest' | 'latest'
   epoch: string
   first: number
   last: number
