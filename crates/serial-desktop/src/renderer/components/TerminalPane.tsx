@@ -45,6 +45,19 @@ const DETAIL_BLOCK = 16
 const NO_COMMANDS: AgentCommand[] = []
 const NO_FIND_HITS: readonly TerminalFindHit[] = Object.freeze([])
 
+// The first and last fragments can share a wrapped line with adjacent packets.
+// Everything between two line breaks can be laid out independently.
+function interiorLines(text: string): { start: number; end: number } | undefined {
+  const start = text.indexOf('\n') + 1
+  if (!start || start === text.length) return
+  const end = text.lastIndexOf('\n') + 1
+  if (end > start) return { start, end }
+}
+
+function containLines(content: string | React.ReactNode[], start: number, end: number) {
+  return <>{content.slice(0, start)}<span className="terminal-lines">{content.slice(start, end)}</span>{content.slice(end)}</>
+}
+
 export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagnosticPanel, onToggleDiagnostics, monitorPanel, commands = NO_COMMANDS, currentCommand, heading, actions, paused, active = true, configuredPort, events, selectedCommand, match, onClearCommand }: Props): React.JSX.Element {
   const reduced = useReducedMotion()
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -227,6 +240,7 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
         }
         const element = <span key={'detail:' + first.key} className={className}>{chunks.slice(i, stop).map(chunk => (
           <TerminalChunkText
+            isolateInterior={!completeLines}
             reveal={echoes.has(chunk.key) && !paused && !reduced && follow && !selectedCommand && !findOpen && chunk.daemonEpoch === initialStream.current.epoch && chunk.seq > initialStream.current.seq}
             commandMatched={commandRangeIncludes(match, chunk)}
             monitorHit={!!hit && chunk.daemonEpoch === hit.daemon_epoch && chunk.seq >= hit.seq_start && chunk.seq <= hit.seq_end}
@@ -243,7 +257,10 @@ export const TerminalPane = memo(function TerminalPane({ ref, diagnostics, diagn
         let block = textCache.current.get(first)
         if (block?.last !== last || block.className !== className) {
           const text = chunks.slice(i, stop).map(chunk => chunk.text).join('')
-          const element = <span key={'text:' + first.key} data-first-key={first.key} data-first-seq={first.seq} className={className}>{text}</span>
+          const lines = completeLines ? undefined : interiorLines(text)
+          const element = <span key={'text:' + first.key} data-first-key={first.key} data-first-seq={first.seq} className={className}>
+            {lines ? containLines(text, lines.start, lines.end) : text}
+          </span>
           block = { last, className, element }
           textCache.current.set(first, block)
         }
@@ -717,12 +734,14 @@ export function TerminalFindWidget({
 const TerminalChunkText = memo(function TerminalChunkText({
   chunk,
   hits,
+  isolateInterior,
   commandMatched,
   monitorHit, monitorRange,
   echoLength, echoTone,
   reveal
 }: {
   reveal: boolean
+  isolateInterior: boolean
   echoLength: number
   echoTone?: EchoStyle['tone']
   chunk: TerminalDocumentChunk
@@ -734,6 +753,9 @@ const TerminalChunkText = memo(function TerminalChunkText({
   const [animateArrival] = useState(reveal)
   const decorations = useMemo(() => terminalDecorations(chunk.text), [chunk])
   const boundaries = new Set([0, echoLength, chunk.text.length])
+  // Keep exact search, monitor and command spans intact for selection and navigation.
+  const lines = isolateInterior && !hits.length && !monitorRange && !echoLength ? interiorLines(chunk.text) : undefined
+  if (lines) { boundaries.add(lines.start); boundaries.add(lines.end) }
   if (monitorRange) { boundaries.add(monitorRange.start); boundaries.add(monitorRange.end) }
   for (const hit of hits) {
     boundaries.add(hit.start)
@@ -785,7 +807,8 @@ const TerminalChunkText = memo(function TerminalChunkText({
   }
   const attributes = { className: chunk.missing ? 'journal-gap' : commandMatched ? 'matched-output' : undefined,
     'data-hit':monitorHit || undefined, 'data-event-key': chunk.key, 'data-seq': chunk.seq }
-  return animateArrival ? <InlineTextEffect {...attributes}>{parts}</InlineTextEffect> : <span {...attributes}>{parts}</span>
+  const content = lines ? containLines(parts, points.indexOf(lines.start), points.indexOf(lines.end)) : parts
+  return animateArrival ? <InlineTextEffect {...attributes}>{content}</InlineTextEffect> : <span {...attributes}>{content}</span>
 })
 
 function commandRangeIncludes(match: MatchRange | undefined, chunk: TerminalDocumentChunk): boolean {
