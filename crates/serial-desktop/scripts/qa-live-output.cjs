@@ -70,6 +70,30 @@ async function measureOutput(fontSize) {
       view.scrollHeight - view.scrollTop - view.clientHeight > 2) {
     throw Error('Continuous flash progress must render as literal, tail-following serial text')
   }
+  // Every packet ends mid-line. Exercise both compact history and decorated
+  // events, including blank lines and a line that wraps across packets.
+  const fragments = Array.from({length: 500}, (_, i) =>
+    event(hashes.at(-1).seq + i + 1, i + ' ready\n\n' + 'serial 日志 '.repeat(12) + '\npart-'))
+  await publish(fragments)
+  const expected = fragments.map(packet => packet.text).join('')
+  if (pre.textContent !== expected || !pre.querySelector('[data-first-key] .terminal-lines') ||
+      !pre.querySelector('[data-event-key] .terminal-lines') || !pre.querySelector('.term-success')) {
+    throw Error('Fragmented serial text must retain its bytes, highlights and independent line layout')
+  }
+  const reference = pre.cloneNode(false)
+  Object.assign(reference.style, {position:'absolute', visibility:'hidden', width:getComputedStyle(pre).width})
+  reference.textContent = expected
+  view.append(reference)
+  const referenceHeight = reference.getBoundingClientRect().height
+  reference.remove()
+  if (Math.abs(pre.getBoundingClientRect().height - referenceHeight) > 1 / devicePixelRatio) {
+    throw Error('Packet boundaries changed the line wrapping or scrollback height')
+  }
+  const selection = window.getSelection()
+  selection.selectAllChildren(pre)
+  const selected = selection.toString()
+  selection.removeAllRanges()
+  if (selected !== expected) throw Error('Selecting fragmented output changed the serial text')
   return {density:devicePixelRatio, rowHeight:parseFloat(getComputedStyle(pre).lineHeight), drift:spread(lines),
     progressDrift:spread(progress), peerBefore, peerAfter:glyph(peer), widthBeforeOverflow, widthAfterOverflow, positions}
 }
