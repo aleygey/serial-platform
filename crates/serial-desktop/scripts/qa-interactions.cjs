@@ -201,6 +201,68 @@ async function checkBusyIdle() {
   clearInterval(timer)
 }
 
+async function checkInlineScrollback() {
+  const root = '[data-port="COM6"]'
+  await js(`(async() => {
+    const s = await window.serial.bootstrap(), base = s.events.COM6.find(e => e.direction === 'rx')
+    const epoch = base.daemon_epoch
+    const rows = (id, first, last) => Array.from({length:last-first+1}, (_,i) => ({
+      ...base, daemon_epoch:id, seq:first+i, rxBytes:undefined, stream_offset_start:undefined, stream_offset_end:undefined,
+      text:(id===epoch?'live ':'archived ')+(first+i)+' ready\\n'
+    }))
+    s.events.COM6 = rows(epoch,129,600)
+    await window.serial.savePreferences({})
+    window.qaRequests = []
+    window.serial.readJournal = async r => {
+      window.qaRequests.push(r)
+      await new Promise(resolve => setTimeout(resolve,50))
+      const current = r.epoch===epoch && r.seq===129
+      const id=current?epoch:'earlier', first=current?1:80, last=current?128:207
+      return {epoch:id,first,last,events:rows(id,first,last),gaps:[],older:current,newer:true,catalogTruncated:false}
+    }
+    window.qaView = document.querySelector('${root} .terminal-scroll')
+    window.qaPre = window.qaView.querySelector('pre')
+    window.qaRowY = key => {
+      const span=window.qaView.querySelector('[data-event-key="'+key+'"], [data-first-key="'+key+'"]')
+      const node=document.createTreeWalker(span,NodeFilter.SHOW_TEXT).nextNode(), range=document.createRange()
+      range.setStart(node,0);range.collapse(true)
+      return range.getBoundingClientRect().top-window.qaView.getBoundingClientRect().top
+    }
+    window.qaFirst = epoch+':129'
+    window.qaRoll = async() => {const s=await window.serial.bootstrap(); s.events.COM6=rows(epoch,140,611); await window.serial.savePreferences({})}
+  })()`)
+  await until("window.qaPre.textContent.endsWith('live 600 ready\\n') && window.qaView.scrollTop > 100")
+  const painted = await js(`(async () => {
+    const s=await window.serial.bootstrap(), base=s.events.COM6.at(-1), seen=[]
+    const prefix='burst 1\\n', text=Array.from({length:8},(_,i)=>'burst '+(i+1)+'\\n').join('')
+    const observer=new MutationObserver(()=>{const tail=window.qaPre.querySelector('[data-seq="601"]')?.textContent;
+      if(tail && tail.startsWith(prefix) && seen.at(-1)!==tail)seen.push(tail)})
+    observer.observe(window.qaPre,{childList:true,subtree:true,characterData:true})
+    s.events.COM6=s.events.COM6.concat({...base,seq:601,text});await window.serial.savePreferences({})
+    for(let i=0;i<30 && seen.at(-1)!==text;i++)await new Promise(resolve=>requestAnimationFrame(resolve))
+    observer.disconnect()
+    return {count:seen.length,complete:seen.at(-1)===text,ordered:seen.every((v,i)=>text.startsWith(v) && (!i||v.length>seen[i-1].length))}
+  })()`)
+  assert.ok(painted.count >= 2 && painted.complete && painted.ordered, JSON.stringify(painted))
+  await js("window.qaView.scrollTop=0;window.qaY=window.qaRowY(window.qaFirst)")
+  await until("window.qaPre.textContent.startsWith('live 1 ready\\n')")
+  assert.ok(await js('Math.abs(window.qaRowY(window.qaFirst)-window.qaY)<=2'), 'Prepending must keep the first visible line at the same height')
+  assert.equal(await js('window.qaRequests.length'),1)
+  await js('window.qaRoll()')
+  await until("window.qaPre.textContent.endsWith('live 611 ready\\n')")
+  await js('window.qaView.scrollTop=0')
+  await until("window.qaPre.textContent.startsWith('archived 80 ready\\n')")
+  assert.equal(await js("window.qaPre.textContent.includes('archived 129 ready\\n') && window.qaPre.textContent.includes('live 129 ready\\n')"),true)
+  assert.equal(await js(`window.qaView===document.querySelector('${root} .terminal-scroll') && window.qaPre===window.qaView.querySelector('pre')`),true)
+  await js("window.qaView.scrollTop=window.qaView.scrollHeight")
+  await until(`!document.querySelector('${root} .return-live') && window.qaPre.textContent.includes('archived 129 ready')`)
+  await js("window.qaView.scrollTop=100")
+  await until(`!!document.querySelector('${root} .return-live')`)
+  await clickAt(root+' .return-live')
+  await until("!window.qaPre.textContent.includes('archived ') && window.qaPre.textContent.endsWith('live 611 ready\\n')")
+  console.log('PASS: automatic inline scrollback, anchored prepend, concurrent RX and overlapping epochs')
+}
+
 async function checkPortMonitors() {
   const local = '[data-port="COM6"]', other = '[data-port="COM7"]'
   const trigger = ' .channel-tools button[aria-label="串口监控"]'
@@ -219,7 +281,7 @@ async function checkPortMonitors() {
       const base = (await window.serial.bootstrap()).events.COM6[0];
       const first = request.direction === 'older' ? 1 : 122, last = request.direction === 'older' ? 121 : 249;
       const events = Array.from({length:last-first+1}, (_,i) => ({...base, port:request.port, daemon_epoch:request.epoch, seq:first+i,
-        kind:'rx',direction:'rx',text:first+i===44||first+i===146?'中文 watchdog\\nwatchdog reset':'context '+(first+i)}));
+        kind:'rx',direction:'rx',text:(first+i===44||first+i===146?'中文 watchdog\\nwatchdog reset':'context '+(first+i))+'\\n'}));
       return {epoch:request.epoch, first, last, events, gaps:[], older:first>1, newer:true, catalogTruncated:false};
     }; void 0`)
   await clickAt(local + trigger)
@@ -230,27 +292,27 @@ async function checkPortMonitors() {
   await clickAt(other + trigger)
   await until(`document.querySelector('${other} .port-monitors')?.textContent.includes('没有运行中的监控')`)
   if (process.argv.includes('--port-monitors')) await screenshot('monitor-incidents.png')
+  await js(`window.qaView = document.querySelector('${local} .terminal-scroll'); void 0`)
   await clickAt(local + ' .monitor-hit')
-  await until(`document.querySelector('${local} .journal-scroll [data-hit]')?.dataset.eventKey === 'older-epoch:146'`)
+  await until(`window.qaView.querySelector('[data-hit]')?.dataset.eventKey === 'older-epoch:146'`)
   assert.deepEqual(await js('window.qaJournalReads[0]'), {port:'COM6', epoch:'older-epoch', seq:146, direction:'around'})
-  assert.equal(await js(`document.querySelectorAll('${local} .journal-row[data-hit]').length`), 2)
+  assert.equal(await js(`window.qaView.querySelectorAll('[data-hit]').length`), 2)
   assert.equal(await js(`document.querySelector('${local} .journal-match')?.textContent`), 'watchdog')
-  assert.equal(await js(`!!document.querySelector('${other} .journal-view')`), false)
+  assert.equal(await js(`!!document.querySelector('${other} [data-hit]')`), false)
   if (process.argv.includes('--port-monitors')) await screenshot('monitor-journal.png')
-  await clickAt(local + ' [aria-label="上一页日志"]')
+  await js(`window.qaView.focus();window.qaView.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:-100}));window.qaView.scrollTop=0`)
   await until(`!!document.querySelector('${local} [data-event-key="older-epoch:44"]')`)
-  assert.equal(await js(`!!document.querySelector('${local} .journal-row[data-hit]')`), false)
-  await clickAt(local + ' [aria-label="下一页日志"]')
-  await until(`!!document.querySelector('${local} [data-event-key="older-epoch:146"][data-hit]')`)
+  assert.equal(await js(`!!window.qaView.querySelector('[data-event-key="older-epoch:146"][data-hit]')`), true)
+  assert.equal(await js(`document.querySelector('${local} .terminal-scroll') === window.qaView`), true)
   await clickAt(local + trigger)
   await until(`!!document.querySelector('${local} .monitor-hit')`)
   await js("window.qaReadPage = window.serial.readJournal; window.serial.readJournal = async () => {throw Error('原始日志存在缺口')}; void 0")
   await clickAt(local + ' .monitor-hit')
-  await until(`document.querySelector('${local} .journal-status')?.textContent.includes('缺口') && !document.querySelector('${local} .journal-view')`)
+  await until(`document.querySelector('${local} .journal-status')?.textContent.includes('缺口') && !window.qaView.querySelector('[data-hit]')`)
   await js('window.serial.readJournal = window.qaReadPage; void 0')
   await clickAt(local + ' .monitor-hit')
   await until(`!!document.querySelector('${local} .journal-match')`)
-  await clickAt(local + ' .journal-toolbar button:last-child')
+  await clickAt(local + ' .return-live')
   await until(`!!document.querySelector('${local} .terminal-output')`)
   await clickAt(local + trigger)
   await until(`!!document.querySelector('${local} .monitor-hit')`)
@@ -471,6 +533,11 @@ app.whenReady().then(async () => {
     await until(`document.querySelectorAll('.port-console').length === 2`)
     await checkPortMonitors()
     process.stdout.write('PASS: independent port monitor panels, on-demand incidents and no polling after close\n')
+    app.exit(0)
+    return
+  }
+  if (process.argv.includes('--scrollback')) {
+    await checkInlineScrollback()
     app.exit(0)
     return
   }
@@ -830,7 +897,8 @@ app.whenReady().then(async () => {
     return end.top >= view.top - 1 && end.bottom <= view.bottom + 1
   })()`), true)
   assert.deepEqual(await js(`[...document.querySelectorAll('.action-trigger')].map(b => b.getAttribute('aria-expanded'))`), ['false', 'false', 'false'])
-  await clickAt('.action-trigger')
+  assert.equal(await js("document.querySelectorAll('.action-trigger .outline-label svg').length"), 0)
+  await clickAt('.action-trigger .outline-label strong')
   await until(`document.querySelector('.action-trigger').getAttribute('aria-expanded') === 'true' && !!document.querySelector('.command-step:not([inert] *)')`)
   assert.ok(await js(`document.querySelector('.command-step:not([inert] *)').textContent.includes('version')`))
   await js(`[...document.querySelectorAll('.window-bar button')].find(b => b.textContent === '配置').click()`)

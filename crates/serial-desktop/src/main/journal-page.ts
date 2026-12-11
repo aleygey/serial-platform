@@ -36,14 +36,14 @@ export async function readJournalPage(request: JournalRequest, live: TimelineEve
     else {
       if (index < 0 && epoch !== liveEpoch) throw Error('该后端周期的日志已不在保留范围内')
       index++
-      if (!ranges[index]) throw Error(catalog.truncated ? '历史目录已达到后端返回上限' : '已到最早保留的日志')
+      if (!ranges[index]) return {epoch, first:seq, last:seq, events:[], gaps:[], older:false, newer:true, catalogTruncated:catalog.truncated, boundary:'oldest'}
       anchor = ranges[index].last_seq
     }
   } else {
     if (index < 0) throw Error('该后端周期的日志已不在保留范围内')
     if (seq < ranges[index].last_seq) anchor = Math.max(seq + 1, ranges[index].first_seq)
     else {
-      if (--index < 0) throw Error('已到最新保留的日志')
+      if (--index < 0) return {epoch, first:seq, last:seq, events:[], gaps:[], older:true, newer:false, catalogTruncated:catalog.truncated, boundary:'latest'}
       anchor = ranges[index].first_seq
     }
   }

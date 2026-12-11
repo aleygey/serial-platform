@@ -31,8 +31,18 @@ describe('desktop log delivery', () => {
       vi.advanceTimersByTime(10)
     }
     delivery.flush()
-    expect(sent.length).toBeLessThanOrEqual(15)
+    expect(sent.length).toBeGreaterThanOrEqual(50)
+    expect(sent.length).toBeLessThanOrEqual(65)
     expect(rows()).toEqual(expected)
+  })
+
+  it('shows lines spaced a display frame apart without collecting them into paragraphs', () => {
+    const { sent, publish } = recorder()
+    for (let seq = 1; seq <= 12; seq++) {
+      publish(rx('A', seq))
+      vi.advanceTimersByTime(25)
+    }
+    expect(sent).toHaveLength(12)
   })
 
   it('flushes interactive TX and its first live RX even with another port streaming', () => {

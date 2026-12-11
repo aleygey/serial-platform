@@ -22,6 +22,7 @@ export interface TerminalDocumentChunk {
   daemonEpoch: string
   seq: number
   generation: number
+  missing?: boolean
   streamOffsetStart?: number
   streamOffsetEnd?: number
   text: string
@@ -128,8 +129,8 @@ export class TerminalDocumentIndex {
         this.restoreActive(wasFollowingLatest ? undefined : preferred, wasFollowingLatest ? undefined : fallback)
         return 'append'
       }
-      const dropped = events.length && events[0].daemon_epoch === previous[0].daemon_epoch
-        ? previous.findIndex(event => event.seq === events[0].seq) : -1
+      const dropped = events.length
+        ? previous.findIndex(event => event.seq === events[0].seq && event.daemon_epoch === events[0].daemon_epoch) : -1
       const retainedCount = previous.length - dropped
       if (dropped > 0 && events.length >= retainedCount
           && eventKey(events[retainedCount - 1]) === eventKey(previous[previous.length - 1])) {
@@ -209,12 +210,15 @@ export class TerminalDocumentIndex {
     return this.matchAt(this.activeIndexValue)?.id
   }
 
-  get activeChunkRange(): { first: number; last: number } | undefined {
+  indexForKey(key: string): number {
+    const chunk = this.chunksByKey.get(key)
+    return chunk ? this.chunkIndexAt(chunk.absoluteStart) : -1
+  }
+
+  get activeChunkIndices(): { first: number; last: number } | undefined {
     const position = this.positionAt(this.activeIndexValue)
     if (!position) return
-    const first = this.chunkAt(position[0])
-    const last = this.chunkAt(position[1] - 1)
-    if (first && last) return { first: first.seq, last: last.seq }
+    return {first:this.chunkIndexAt(position[0]), last:this.chunkIndexAt(position[1] - 1)}
   }
 
   get activeIndex(): number {
@@ -296,7 +300,8 @@ export class TerminalDocumentIndex {
       this.lineEpoch = event.daemon_epoch
       this.lineGeneration = event.generation
     }
-    if (event.direction !== 'rx') return this.nextAbsolute
+    const missing = event.kind === 'gap' && typeof event.metadata.journal_gap_end === 'number'
+    if (event.direction !== 'rx' && !missing) return this.nextAbsolute
     this.rxEnd = event.stream_offset_end ?? undefined
     let decoded = event.text
     if (event.rxBytes) {
@@ -306,7 +311,11 @@ export class TerminalDocumentIndex {
       decoded = this.decoder.decode() + decoded
       this.decoder = undefined
     }
-    const { remove, text } = this.line.write(decoded)
+    const projection = this.line.write(decoded)
+    const { remove } = projection
+    const previous = this.chunksValue.at(-1)
+    const text = projection.text && previous && previous.daemonEpoch !== event.daemon_epoch && !previous.text.endsWith('\n')
+      ? '\n' + projection.text : projection.text
     this.nextAbsolute -= remove
     if (remove) {
       let tail = this.chunksValue.at(-1)
@@ -331,6 +340,7 @@ export class TerminalDocumentIndex {
       daemonEpoch: event.daemon_epoch,
       seq: event.seq,
       generation: event.generation,
+      ...(missing && {missing:true}),
       streamOffsetStart: event.stream_offset_start ?? undefined,
       streamOffsetEnd: event.stream_offset_end ?? undefined,
       text,

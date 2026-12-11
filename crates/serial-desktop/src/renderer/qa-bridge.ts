@@ -93,7 +93,11 @@ export function installQaBridge(): boolean {
       const all = (snapshot.events[port] ?? []).filter(e => e.daemon_epoch === epoch)
       const events = direction === 'older' ? all.filter(e => e.seq < seq).slice(-128)
         : all.filter(e => e.seq >= (direction === 'newer' ? seq + 1 : Math.max(1, seq - 24))).slice(0, 128)
-      if (!events.length) throw Error('已到保留日志的边界')
+      if (!events.length) {
+        if (direction === 'around') throw Error('命中位置的原始日志已不在保留范围内')
+        return {epoch, first:seq, last:seq, events:[], gaps:[], older:direction==='newer', newer:direction==='older',
+          catalogTruncated:false, boundary:direction==='older'?'oldest':'latest'}
+      }
       const first = events[0].seq, last = events.at(-1)!.seq
       return { epoch, events, first, last, gaps: [], older: first > all[0].seq, newer: last < all.at(-1)!.seq, catalogTruncated: false }
     },

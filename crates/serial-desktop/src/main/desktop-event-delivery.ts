@@ -1,6 +1,6 @@
 import type { DesktopEvent, TimelineEvent } from '../shared/contracts'
 
-const STREAM_INTERVAL_MS = 80
+const STREAM_INTERVAL_MS = 16
 const BACKGROUND_INTERVAL_MS = 1000
 const INPUT_INTERVAL_MS = 8
 const MAX_BATCH_EVENTS = 256

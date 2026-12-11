@@ -45,6 +45,13 @@ describe('retained terminal pages', () => {
     expect(page.events[4]).toBe(live[4])
     expect(get).toHaveBeenCalledTimes(1)
   })
+  it('identifies the retained limits without treating a normal scroll to an edge as an error', async () => {
+    const get = vi.fn(async () => catalog)
+    const oldest = await readJournalPage({...request,epoch:'past',seq:43}, [], 'live', reader(get))
+    const latest = await readJournalPage({...request,seq:18_000,direction:'newer'}, [], 'live', reader(get))
+    expect([oldest.boundary, latest.boundary]).toEqual(['oldest','latest'])
+    expect(get).toHaveBeenCalledTimes(2)
+  })
   it('reports retention gaps and refuses an incident anchor missing from the original epoch', async () => {
     const get = vi.fn(async (path: string) => path.includes('/archives') ? catalog
       : {events:rows('past',43,150).filter(e => e.seq !== 67), gaps:[{epoch:'past',first_seq:67,last_seq:67}], truncated:false})

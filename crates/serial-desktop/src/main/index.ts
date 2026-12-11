@@ -44,8 +44,6 @@ function createWindow(): void {
   const foreground = () => coordinator?.setWindowBackgrounded(false)
   window.on('minimize', background)
   window.on('hide', background)
-  window.on('blur', background)
-  window.on('focus', foreground)
   window.on('restore', foreground)
   window.on('show', foreground)
   window.once('ready-to-show', () => window?.show())
